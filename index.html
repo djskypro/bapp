@@ -1012,26 +1012,69 @@
 <style>
   /* Status View Styles */
   #status-view { background: var(--bg); z-index: 40; }
-  .status-list { padding: 20px; display: flex; flex-direction: column; gap: 15px; }
-  
-  .status-item {
-    display: flex; align-items: center; gap: 15px; cursor: pointer;
+  .status-list { padding: 12px; }
+  .status-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
   }
-  .status-avatar-ring {
-    width: 55px; height: 55px; border-radius: 50%;
-    border: 3px solid var(--primary); padding: 2px;
+  .story-card {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    overflow: hidden;
+    border-radius: 12px;
+    background: #20252b;
+    border: 2px solid var(--primary);
+    cursor: pointer;
   }
-  .status-avatar-ring.seen {
+  .story-card.seen { border-color: var(--text-muted); }
+  .story-card-media {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .story-card-overlay {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(transparent 45%, rgba(0,0,0,.8));
+  }
+  .story-card-name {
+    position: absolute;
+    bottom: 9px;
+    left: 7px;
+    right: 7px;
+    color: white;
+    font-size: 12px;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    z-index: 2;
+  }
+  .story-card-own {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(145deg, #263c35, #101b18);
     border-color: var(--text-muted);
   }
-  .status-avatar-ring img {
-    width: 100%; height: 100%; border-radius: 50%; object-fit: cover;
+  .story-card-add {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--primary);
+    color: white;
+    font-size: 27px;
+    font-weight: 400;
   }
-  .status-info { flex: 1; }
-  .status-name { font-size: 16px; font-weight: 600; }
-  .status-time { font-size: 12px; color: var(--text-muted); }
 
-  /* Full Screen Viewer */
+    /* Full Screen Viewer */
   #status-viewer {
     position: fixed; top: 0; left: 0; width: 100%; height: 100%;
     background: #000; z-index: 99999; display: none; flex-direction: column;
@@ -2690,21 +2733,16 @@
   </div>
   
   <div class="status-list">
-    <!-- My Status -->
-    <div class="status-item">
-      <div class="status-avatar-ring" onclick="postStatus()" style="border-color: var(--text-muted); display:flex; justify-content:center; align-items:center;">
-        <span style="font-size:24px; color:var(--text-muted);">+</span>
-      </div>
-      <div class="status-info" onclick="viewMyUpdates()">
-        <div class="status-name">My Updates</div>
-        <div class="status-time" id="my-status-time">Tap to view my update</div>
-      </div>
-    </div>
+    <div id="status-feed-container" class="status-grid"></div>
+  </div>
+</div>
 
-    <div style="font-size: 14px; font-weight: bold; color: var(--text-muted); margin-top: 10px;">Recent Updates</div>
-    
-    <!-- List of statuses goes here -->
-    <div id="status-feed-container"></div>
+<!-- STORIES MEDIA PREVIEW -->
+<div id="status-preview-modal" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(0,0,0,.96); flex-direction:column; align-items:center; justify-content:center; padding:20px; box-sizing:border-box;">
+  <div id="preview-media-container" style="position:relative; width:100%; max-width:500px; max-height:70vh; overflow:hidden; border-radius:15px;"></div>
+  <div style="display:flex; gap:15px; margin-top:25px; width:100%; max-width:500px;">
+    <button onclick="closePreview()" style="flex:1; padding:14px; border:0; border-radius:25px; background:#555; color:white; font-weight:bold;">Cancel</button>
+    <button onclick="confirmPostStatus()" style="flex:1; padding:14px; border:0; border-radius:25px; background:#25D366; color:#111; font-weight:bold;">Post Story</button>
   </div>
 </div>
 
@@ -5679,121 +5717,212 @@ function openStatusView() {
     }
   }
 
-  // --- POSTING MULTIPLE ---
-  function postStatus() {
-    const input = document.createElement('input');
-    input.type = 'file'; 
-    input.accept = 'image/*,video/*';
-    input.multiple = true; // Allow multiple files
-    
-    input.onchange = async (e) => {
-      const files = Array.from(e.target.files);
-      if (files.length === 0) return;
-      
-      pendingStatusMediaArray = [];
-      
-      for (const file of files) {
-        if (file.size > 5 * 1024 * 1024) {
-            alert("Skipped " + file.name + " (over 5MB).");
-            continue;
-        }
-        const base64 = await processFile(file);
-        if (base64) pendingStatusMediaArray.push(base64);
-      }
+  // --- STORIES MEDIA UPLOAD ---
+function postStatus() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*,video/*';
+  input.multiple = true;
 
-      if (pendingStatusMediaArray.length > 0) {
-        showPreview();
-      }
-    };
-    input.click();
-  }
+  input.onchange = (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
 
-  function processFile(file) {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const base64Data = event.target.result;
-        if (file.type.startsWith('image/')) {
-            const img = new Image();
-            img.onload = () => {
-              const canvas = document.createElement('canvas');
-              canvas.width = 600; canvas.height = 600 * (img.height / img.width);
-              const ctx = canvas.getContext('2d');
-              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-              resolve(canvas.toDataURL('image/jpeg', 0.6));
-            };
-            img.src = base64Data;
-        } else {
-            resolve(base64Data); // Video
-        }
-      };
-      reader.readAsDataURL(file);
+    pendingStatusMediaArray.forEach(item => {
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
     });
+
+    pendingStatusMediaArray = files.map(file => ({
+      file,
+      previewUrl: URL.createObjectURL(file),
+      isVideo: file.type.startsWith('video/')
+    }));
+
+    showPreview();
+  };
+
+  input.click();
+}
+
+function showPreview() {
+  const container = document.getElementById('preview-media-container');
+  const firstMedia = pendingStatusMediaArray[0];
+  if (!firstMedia) return;
+
+  const html = firstMedia.isVideo
+    ? `<video src="${firstMedia.previewUrl}" controls playsinline style="width:100%; border-radius:15px;"></video>`
+    : `<img src="${firstMedia.previewUrl}" style="width:100%; border-radius:15px;">`;
+
+  container.innerHTML = html;
+
+  if (pendingStatusMediaArray.length > 1) {
+    container.innerHTML += `<div style="position:absolute; bottom:10px; right:10px; background:rgba(0,0,0,0.7); color:white; padding:5px 10px; border-radius:10px;">+ ${pendingStatusMediaArray.length - 1} more</div>`;
+    container.style.position = 'relative';
   }
 
-  function showPreview() {
-    const container = document.getElementById('preview-media-container');
-    const firstMedia = pendingStatusMediaArray[0];
-    const isVideo = firstMedia.startsWith('data:video');
-    
-    let html = isVideo 
-      ? `<video src="${firstMedia}" controls style="width:100%; border-radius:15px;"></video>` 
-      : `<img src="${firstMedia}" style="width:100%; border-radius:15px;">`;
-      
-    if (pendingStatusMediaArray.length > 1) {
-      html += `<div style="position:absolute; bottom:10px; right:10px; background:rgba(0,0,0,0.7); color:white; padding:5px 10px; border-radius:10px;">+ ${pendingStatusMediaArray.length - 1} more</div>`;
-      container.style.position = 'relative';
-    }
-    
-    container.innerHTML = html;
-    document.getElementById('status-preview-modal').style.display = 'flex';
+  document.getElementById('status-preview-modal').style.display = 'flex';
+}
+
+function closePreview() {
+  document.getElementById('status-preview-modal').style.display = 'none';
+
+  pendingStatusMediaArray.forEach(item => {
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  });
+
+  pendingStatusMediaArray = [];
+}
+
+async function confirmPostStatus() {
+  if (!pendingStatusMediaArray.length) return;
+
+  if (socket.readyState !== WebSocket.OPEN) {
+    showToast("Connection unavailable. Try again.");
+    return;
   }
 
-  function closePreview() {
-    document.getElementById('status-preview-modal').style.display = 'none';
-    pendingStatusMediaArray = [];
-  }
+  const filesToUpload = pendingStatusMediaArray.slice();
 
-  function confirmPostStatus() {
-    if (pendingStatusMediaArray.length > 0) {
-      pendingStatusMediaArray.forEach(media => {
-        socket.send(JSON.stringify({ type: 'add_status', username: myBappId, text: null, media: media }));
+  try {
+    showToast("Uploading stories...");
+    const uploadedMedia = [];
+
+    for (const item of filesToUpload) {
+      const formData = new FormData();
+      formData.append('image', item.file, item.file.name);
+
+      const response = await fetch('/upload', {
+        method: 'POST',
+        body: formData
       });
-      closePreview();
-      showToast(pendingStatusMediaArray.length + " Updates posted!");
-    }
-  }
 
-  // --- RENDERING FEED ---
+      if (!response.ok) throw new Error("Upload failed");
+
+      const data = await response.json();
+      if (!data.url) throw new Error("No media URL returned");
+
+      uploadedMedia.push(data.url);
+    }
+
+    if (socket.readyState !== WebSocket.OPEN) {
+      throw new Error("Connection lost before stories could be posted");
+    }
+
+    uploadedMedia.forEach(mediaUrl => {
+      socket.send(JSON.stringify({
+        type: 'add_status',
+        username: myBappId,
+        text: null,
+        media: mediaUrl
+      }));
+    });
+
+    const count = uploadedMedia.length;
+    closePreview();
+    showToast(count + " Updates posted!");
+
+  } catch (error) {
+    console.error("Stories upload error:", error);
+    showToast("Story upload failed. Please try again.");
+  }
+}
+
+// --- RENDERING FEED ---
   function renderStatuses() {
     const container = document.getElementById('status-feed-container');
     container.innerHTML = '';
-    
-    // Group by user
-    const userStatuses = {};
-    activeStatuses.forEach(s => {
-      if (s.username !== myBappId) {
-        if (!userStatuses[s.username]) userStatuses[s.username] = [];
-        userStatuses[s.username].push(s);
+    container.classList.add('status-grid');
+
+    const ownStatuses = activeStatuses.filter(s => s.username === myBappId);
+
+    function createCard(username, statuses, isOwn = false) {
+      const latest = statuses[statuses.length - 1];
+      const seen = !isOwn && statuses.every(s =>
+        (s.views || []).includes(myBappId)
+      );
+
+      const card = document.createElement('div');
+      card.className = 'story-card' +
+        (isOwn ? ' story-card-own' : seen ? ' seen' : '');
+
+      if (latest && latest.media) {
+        const isVideo = latest.media.startsWith('data:video') ||
+          /(?:^|\/)vid_[^/?]+/i.test(latest.media);
+
+        const media = document.createElement(isVideo ? 'video' : 'img');
+        media.className = 'story-card-media';
+        media.src = latest.media;
+
+        if (isVideo) {
+          media.muted = true;
+          media.playsInline = true;
+          media.preload = 'metadata';
+        }
+
+        card.appendChild(media);
+      } else if (latest && latest.text) {
+        const preview = document.createElement('div');
+        preview.textContent = latest.text;
+        preview.style.cssText =
+          'position:absolute;inset:0;display:flex;align-items:center;' +
+          'justify-content:center;padding:10px;color:white;text-align:center;' +
+          'font-size:13px;overflow:hidden;background:linear-gradient(145deg,#344b43,#17231f);';
+        card.appendChild(preview);
+      } else {
+        card.style.background = 'linear-gradient(145deg,#344b43,#17231f)';
       }
+
+      const overlay = document.createElement('div');
+      overlay.className = 'story-card-overlay';
+      card.appendChild(overlay);
+
+      const name = document.createElement('div');
+      name.className = 'story-card-name';
+      name.textContent = isOwn ? 'My Updates' : username;
+      card.appendChild(name);
+
+      card.onclick = () => {
+        if (isOwn) {
+          if (ownStatuses.length) viewMyUpdates();
+          else postStatus();
+        } else {
+          startViewing(username);
+        }
+      };
+
+      if (isOwn) {
+        const add = document.createElement('div');
+        add.className = 'story-card-add';
+        add.textContent = '+';
+        add.style.cssText = 'position:absolute;top:8px;right:8px;z-index:3;';
+        add.onclick = (event) => {
+          event.stopPropagation();
+          postStatus();
+        };
+        card.appendChild(add);
+      }
+
+      container.appendChild(card);
+    }
+
+    createCard(myBappId, ownStatuses, true);
+
+    const userStatuses = {};
+    activeStatuses.forEach(status => {
+      if (status.username === myBappId) return;
+      if (!userStatuses[status.username]) {
+        userStatuses[status.username] = [];
+      }
+      userStatuses[status.username].push(status);
     });
 
-    for (const user in userStatuses) {
-      const latest = userStatuses[user][userStatuses[user].length - 1];
-      const timeAgo = Math.round((Date.now() - latest.timestamp) / 60000) + " mins ago";
-      
-      container.innerHTML += `
-        <div class="status-item" onclick='startViewing("${user}")'>
-          <div class="status-avatar-ring">
-            <img src="https://ui-avatars.com/api/?name=${user.substring(0,2)}&background=random">
-          </div>
-          <div class="status-info">
-            <div class="status-name">${user}</div>
-            <div class="status-time">${timeAgo}</div>
-          </div>
-        </div>
-      `;
-    }
+    Object.keys(userStatuses)
+      .sort((a, b) => {
+        const aLatest = userStatuses[a][userStatuses[a].length - 1].timestamp;
+        const bLatest = userStatuses[b][userStatuses[b].length - 1].timestamp;
+        return bLatest - aLatest;
+      })
+      .forEach(user => createCard(user, userStatuses[user]));
   }
 
   // --- VIEWER LOGIC ---
@@ -5847,10 +5976,13 @@ function openStatusView() {
         progressContainer.appendChild(bg);
     });
 
-    // 2. Render Media
-    let mediaHTML = status.media.startsWith('data:video') 
-        ? `<video src="${status.media}" autoplay controls style="max-width:100%; max-height:100%;"></video>`
-        : `<img src="${status.media}">`;
+    // 2. Render Media (legacy Base64 and uploaded URLs)
+    const isStatusVideo = status.media &&
+        (status.media.startsWith('data:video') || /(?:^|\/)vid_[^/?]+/i.test(status.media));
+
+    let mediaHTML = isStatusVideo
+        ? `<video src="${status.media}" autoplay controls playsinline style="max-width:100%; max-height:100%;"></video>`
+        : `<img src="${status.media}" style="max-width:100%; max-height:100%; object-fit:contain;">`;
         
     // Add Viewers List if it's my status
     if (isViewingMyStatus) {
