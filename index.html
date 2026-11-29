@@ -5960,8 +5960,16 @@ async function confirmPostStatus() {
     const status = currentUserStatuses[currentStatusIndex];
     const content = document.getElementById('status-viewer-content');
     const progressContainer = document.getElementById('status-progress-container');
-    
-    // 1. Render Progress Bars
+
+    clearTimeout(currentViewerTimeout);
+
+    const oldVideo = content.querySelector('video');
+    if (oldVideo) {
+      oldVideo.pause();
+      oldVideo.removeAttribute('src');
+      oldVideo.load();
+    }
+
     progressContainer.innerHTML = '';
     currentUserStatuses.forEach((s, i) => {
         const bg = document.createElement('div');
@@ -5969,22 +5977,17 @@ async function confirmPostStatus() {
         const bar = document.createElement('div');
         bar.className = 'status-progress-bar';
         if (i < currentStatusIndex) bar.style.width = '100%';
-        if (i === currentStatusIndex) {
-            setTimeout(() => { bar.style.transition = 'width 5s linear'; bar.style.width = '100%'; }, 50);
-        }
         bg.appendChild(bar);
         progressContainer.appendChild(bg);
     });
 
-    // 2. Render Media (legacy Base64 and uploaded URLs)
     const isStatusVideo = status.media &&
         (status.media.startsWith('data:video') || /(?:^|\/)vid_[^/?]+/i.test(status.media));
 
     let mediaHTML = isStatusVideo
         ? `<video src="${status.media}" autoplay controls playsinline style="max-width:100%; max-height:100%;"></video>`
         : `<img src="${status.media}" style="max-width:100%; max-height:100%; object-fit:contain;">`;
-        
-    // Add Viewers List if it's my status
+
     if (isViewingMyStatus) {
       const viewersList = status.views && status.views.length > 0 ? status.views.join(', ') : 'No views yet';
       mediaHTML += `
@@ -5997,9 +6000,31 @@ async function confirmPostStatus() {
 
     content.innerHTML = mediaHTML;
 
-    // 3. Auto-Advance Timer
-    clearTimeout(currentViewerTimeout);
-    currentViewerTimeout = setTimeout(() => { nextStatus(); }, 5000);
+    const bar = progressContainer.children[currentStatusIndex]?.firstElementChild;
+
+    if (isStatusVideo) {
+      const video = content.querySelector('video');
+
+      video.addEventListener('loadedmetadata', () => {
+        if (!video.isConnected || !Number.isFinite(video.duration)) return;
+        if (bar) {
+          bar.style.transition = `width ${video.duration}s linear`;
+          setTimeout(() => {
+            if (video.isConnected) bar.style.width = '100%';
+          }, 50);
+        }
+      });
+
+      video.addEventListener('ended', () => {
+        if (video.isConnected) nextStatus();
+      });
+    } else {
+      if (bar) {
+        bar.style.transition = 'width 5s linear';
+        setTimeout(() => { bar.style.width = '100%'; }, 50);
+      }
+      currentViewerTimeout = setTimeout(() => { nextStatus(); }, 5000);
+    }
   }
 
   function nextStatus() {
@@ -6019,6 +6044,13 @@ async function confirmPostStatus() {
   }
 
   function closeStatusViewer() {
+    const content = document.getElementById('status-viewer-content');
+    const video = content.querySelector('video');
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
     document.getElementById('status-viewer').style.display = 'none';
     clearTimeout(currentViewerTimeout);
   }
