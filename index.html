@@ -1092,7 +1092,7 @@
 .story-blur-backdrop { position:absolute; inset:0; z-index:0; overflow:hidden; pointer-events:none; background:#080b0a; }
 .story-blur-media { width:100%; height:100%; object-fit:cover; filter:blur(38px) brightness(.68); transform:scale(1.18); }
 .story-blur-shade { position:absolute; inset:0; background:rgba(5,8,7,.25); }
-.status-viewer-content { flex:1; min-height:0; display:flex; justify-content:center; align-items:center; position:relative; margin:105px 24px 72px; border-radius:26px; overflow:hidden; background:rgba(10,13,12,.48); border:1px solid rgba(255,255,255,.22); box-shadow:0 18px 55px rgba(0,0,0,.42); z-index:1; }
+.status-viewer-content { flex:1; min-height:0; display:flex; justify-content:center; align-items:center; position:relative; margin:105px 24px 72px; border-radius:26px; overflow:hidden; background:rgba(10,13,12,.48); border:1px solid rgba(255,255,255,.22); box-shadow:0 18px 55px rgba(0,0,0,.42); z-index:3; }
   .status-viewer-content img, .status-viewer-content video { max-width:100%; max-height:100%; object-fit:contain; border-radius:22px; }
   .status-viewer-text { font-size: 32px; color: white; text-align: center; padding: 20px; font-weight: bold; }
   .status-viewer-header {
@@ -2824,6 +2824,40 @@
   <div style="display:flex; gap:15px; margin-top:25px; width:100%; max-width:500px;">
     <button onclick="closePreview()" style="flex:1; padding:14px; border:0; border-radius:25px; background:#555; color:white; font-weight:bold;">Cancel</button>
     <button onclick="confirmPostStatus()" style="flex:1; padding:14px; border:0; border-radius:25px; background:#25D366; color:#111; font-weight:bold;">Post Story</button>
+  </div>
+</div>
+
+
+<!-- BAPP STORY UPLOAD PROGRESS -->
+<div id="story-upload-mini" onclick="toggleStoryUploadDetails()" style="display:none;position:fixed;right:14px;bottom:95px;z-index:100500;background:rgba(15,22,18,.94);border:1px solid rgba(0,230,64,.3);backdrop-filter:blur(22px);border-radius:18px;padding:10px 14px;min-width:205px;max-width:260px;color:white;box-shadow:0 8px 30px #0009;cursor:pointer;">
+  <div style="display:flex;align-items:center;gap:10px;">
+    <div id="story-upload-mini-ring" style="width:38px;height:38px;flex-shrink:0;border-radius:50%;background:conic-gradient(#00e640 0%,#344039 0%);display:grid;place-items:center;">
+      <div style="width:29px;height:29px;border-radius:50%;background:#111a14;display:grid;place-items:center;font-size:10px;">↑</div>
+    </div>
+    <div style="flex:1;min-width:0;">
+      <div id="story-upload-mini-title" style="font-weight:700;font-size:13px;">Uploading Story</div>
+      <div id="story-upload-mini-status" style="font-size:11px;color:#aab5ae;margin-top:3px;">Preparing...</div>
+    </div>
+    <strong id="story-upload-mini-percent" style="color:#00e640;font-size:15px;">0%</strong>
+  </div>
+  <button id="story-upload-mini-retry" onclick="event.stopPropagation();retryStoryUpload()" style="display:none;margin-top:9px;width:100%;border:0;border-radius:10px;padding:8px;background:#00e640;color:#071008;font-weight:bold;">Retry upload</button>
+</div>
+
+<div id="story-upload-expanded" style="display:none;position:fixed;inset:0;z-index:100510;background:rgba(0,0,0,.78);backdrop-filter:blur(12px);align-items:center;justify-content:center;padding:18px;box-sizing:border-box;" onclick="if(event.target===this)toggleStoryUploadDetails()">
+  <div style="width:100%;max-width:430px;background:rgba(15,22,18,.97);border:1px solid rgba(0,230,64,.25);border-radius:24px;padding:15px;color:white;box-sizing:border-box;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <strong>Story upload</strong>
+      <button onclick="toggleStoryUploadDetails()" style="border:0;background:#ffffff18;color:white;border-radius:50%;width:34px;height:34px;font-size:18px;">×</button>
+    </div>
+    <div id="story-upload-expanded-preview" style="position:relative;width:100%;max-height:55vh;min-height:180px;overflow:hidden;border-radius:17px;background:#080b09;display:flex;align-items:center;justify-content:center;"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:13px;">
+      <span id="story-upload-expanded-status" style="font-size:13px;color:#b7c2ba;">Uploading...</span>
+      <strong id="story-upload-expanded-percent" style="font-size:22px;color:#00e640;">0%</strong>
+    </div>
+    <div style="height:6px;background:#303b34;border-radius:9px;overflow:hidden;margin-top:9px;">
+      <div id="story-upload-expanded-bar" style="height:100%;width:0%;background:#00e640;transition:width .12s;"></div>
+    </div>
+    <button id="story-upload-expanded-retry" onclick="retryStoryUpload()" style="display:none;width:100%;margin-top:14px;border:0;border-radius:13px;padding:12px;background:#00e640;color:#071008;font-weight:bold;">Retry upload</button>
   </div>
 </div>
 
@@ -5878,59 +5912,187 @@ function closePreview() {
   pendingStatusMediaArray = [];
 }
 
-async function confirmPostStatus() {
-  if (!pendingStatusMediaArray.length) return;
 
-  if (socket.readyState !== WebSocket.OPEN) {
-    showToast("Connection unavailable. Try again.");
-    return;
+let storyUploadState = null;
+
+function toggleStoryUploadDetails() {
+  const panel = document.getElementById('story-upload-expanded');
+  panel.style.display = panel.style.display === 'flex' ? 'none' : 'flex';
+}
+
+function updateStoryUploadUI(percent, status) {
+  if (!storyUploadState) return;
+  const state = storyUploadState;
+  const overall = Math.max(0, Math.min(100, Math.round(
+    ((state.index + percent / 100) / state.files.length) * 100
+  )));
+  const current = state.files[state.index] || state.files[state.files.length - 1];
+  const mini = document.getElementById('story-upload-mini');
+  mini.style.display = 'block';
+
+  document.getElementById('story-upload-mini-percent').textContent = overall + '%';
+  document.getElementById('story-upload-expanded-percent').textContent = percent + '%';
+  document.getElementById('story-upload-expanded-bar').style.width = percent + '%';
+  document.getElementById('story-upload-mini-status').textContent = status;
+  document.getElementById('story-upload-expanded-status').textContent = status;
+  document.getElementById('story-upload-mini-ring').style.background =
+    `conic-gradient(#00e640 ${overall}%,#344039 ${overall}%)`;
+
+  const title = `Story ${Math.min(state.index + 1, state.files.length)} of ${state.files.length}`;
+  document.getElementById('story-upload-mini-title').textContent = title;
+
+  const preview = document.getElementById('story-upload-expanded-preview');
+  if (current && preview.dataset.fileIndex !== String(state.index)) {
+    preview.dataset.fileIndex = String(state.index);
+    preview.innerHTML = '';
+    const media = current.isVideo
+      ? document.createElement('video')
+      : document.createElement('img');
+    media.src = current.previewUrl;
+    if (current.isVideo) {
+      media.controls = true;
+      media.muted = true;
+      media.playsInline = true;
+    }
+    media.style.cssText = 'width:100%;max-height:55vh;object-fit:contain;';
+    preview.appendChild(media);
+    const overlay = document.createElement('div');
+    overlay.id = 'story-upload-center-percent';
+    overlay.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#071008dd;border:2px solid #00e640;border-radius:50%;width:82px;height:82px;display:grid;place-items:center;color:#00e640;font-size:20px;font-weight:bold;';
+    overlay.textContent = percent + '%';
+    preview.appendChild(overlay);
   }
+  const center = document.getElementById('story-upload-center-percent');
+  if (center) center.textContent = percent + '%';
+}
 
-  const filesToUpload = pendingStatusMediaArray.slice();
-  const caption = document.getElementById("story-caption-input").value.trim();
+function uploadStoryFileWithProgress(item, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const formData = new FormData();
+    formData.append('image', item.file, item.file.name);
+    xhr.open('POST', '/upload', true);
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable) {
+        onProgress(Math.min(99, Math.round(event.loaded / event.total * 100)));
+      }
+    };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
+      if (xhr.status >= 200 && xhr.status < 300 && data.url) {
+        resolve(data.url);
+      } else {
+        reject(new Error(data.error || data.message || `Server error (${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error during upload'));
+    xhr.onabort = () => reject(new Error('Upload was interrupted'));
+    xhr.ontimeout = () => reject(new Error('Upload timed out'));
+    xhr.timeout = 10 * 60 * 1000;
+    xhr.send(formData);
+  });
+}
+
+async function runStoryUpload() {
+  const state = storyUploadState;
+  if (!state || state.busy) return;
+  state.busy = true;
+  document.getElementById('story-upload-mini-retry').style.display = 'none';
+  document.getElementById('story-upload-expanded-retry').style.display = 'none';
 
   try {
-    showToast("Uploading stories...");
-    const uploadedMedia = [];
-
-    for (const item of filesToUpload) {
-      const formData = new FormData();
-      formData.append('image', item.file, item.file.name);
-
-      const response = await fetch('/upload', {
-        method: 'POST',
-        body: formData
+    while (state.index < state.files.length) {
+      const item = state.files[state.index];
+      updateStoryUploadUI(0, 'Uploading ' + (item.isVideo ? 'video...' : 'photo...'));
+      const url = await uploadStoryFileWithProgress(item, percent => {
+        updateStoryUploadUI(percent, 'Uploading ' + (item.isVideo ? 'video...' : 'photo...'));
       });
-
-      if (!response.ok) throw new Error("Upload failed");
-
-      const data = await response.json();
-      if (!data.url) throw new Error("No media URL returned");
-
-      uploadedMedia.push(data.url);
+      state.uploaded[state.index] = url;
+      state.index++;
+      updateStoryUploadUI(0, 'Preparing next item...');
     }
 
     if (socket.readyState !== WebSocket.OPEN) {
-      throw new Error("Connection lost before stories could be posted");
+      throw new Error('Upload finished, but connection to BAPP was lost. Reconnect and retry posting.');
     }
 
-    uploadedMedia.forEach(mediaUrl => {
+    state.uploaded.forEach(mediaUrl => {
       socket.send(JSON.stringify({
         type: 'add_status',
         username: myBappId,
-        text: caption,
+        text: state.caption,
         media: mediaUrl
       }));
     });
 
-    const count = uploadedMedia.length;
-    closePreview();
-    showToast(count + " Updates posted!");
-
+    updateStoryUploadUI(100, 'Posted successfully');
+    showToast(state.files.length + ' Stories posted!');
+    setTimeout(clearStoryUploadState, 900);
   } catch (error) {
-    console.error("Stories upload error:", error);
-    showToast("Story upload failed. Please try again.");
+    console.error('Stories upload error:', error);
+    state.error = error.message || 'Upload failed';
+    document.getElementById('story-upload-mini-status').textContent = 'Upload failed';
+    document.getElementById('story-upload-expanded-status').textContent = state.error;
+    document.getElementById('story-upload-mini-retry').style.display = 'block';
+    document.getElementById('story-upload-expanded-retry').style.display = 'block';
+    showToast('Story upload failed. Tap Retry to try again.');
+  } finally {
+    state.busy = false;
   }
+}
+
+function retryStoryUpload() {
+  if (!storyUploadState || storyUploadState.busy) return;
+  document.getElementById('story-upload-expanded').style.display = 'flex';
+  runStoryUpload();
+}
+
+function clearStoryUploadState() {
+  if (storyUploadState) {
+    storyUploadState.files.forEach(item => {
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    });
+  }
+  storyUploadState = null;
+  document.getElementById('story-upload-mini').style.display = 'none';
+  document.getElementById('story-upload-expanded').style.display = 'none';
+  document.getElementById('story-upload-expanded-preview').innerHTML = '';
+  document.getElementById('story-upload-expanded-preview').dataset.fileIndex = '';
+  pendingStatusMediaArray = [];
+  document.getElementById('story-caption-input').value = '';
+}
+
+async function confirmPostStatus() {
+  if (!pendingStatusMediaArray.length || storyUploadState) return;
+  if (socket.readyState !== WebSocket.OPEN) {
+    showToast('Connection unavailable. Try again.');
+    return;
+  }
+
+  // Stop any video/audio playing in the Story preview before minimizing.
+  document.querySelectorAll('#preview-media-container video, #preview-media-container audio')
+    .forEach(media => {
+      media.pause();
+      media.currentTime = 0;
+      media.removeAttribute('src');
+      media.load();
+    });
+
+  storyUploadState = {
+    files: pendingStatusMediaArray.slice(),
+    uploaded: [],
+    index: 0,
+    caption: document.getElementById('story-caption-input').value.trim(),
+    busy: false,
+    error: null
+  };
+
+  document.getElementById('status-preview-modal').style.display = 'none';
+  document.getElementById('story-upload-mini').style.display = 'block';
+  document.getElementById('story-upload-expanded').style.display = 'none';
+  updateStoryUploadUI(0, 'Starting upload...');
+  runStoryUpload();
 }
 
 // --- RENDERING FEED ---
@@ -6175,9 +6337,10 @@ async function confirmPostStatus() {
 
   function updateStoryCaptionDisplay(status) {
     const content = document.getElementById('status-viewer-content');
+    const hasCaption = !!(status.text && status.text.trim());
     let box = content.querySelector('.story-caption-overlay');
 
-    if (!status.text || !status.text.trim()) {
+    if (!hasCaption) {
       if (box) box.remove();
       return;
     }
@@ -6188,15 +6351,33 @@ async function confirmPostStatus() {
       content.appendChild(box);
     }
 
-    box.textContent = status.text;
+    box.innerHTML = '';
     box.style.cssText = 'position:absolute;left:18px;right:18px;bottom:' +
       (isViewingMyStatus ? '105px' : '28px') +
-      ';z-index:4;text-align:center;color:white;font-size:17px;line-height:1.4;' +
+      ';z-index:4;display:flex;align-items:center;justify-content:center;gap:10px;' +
       'padding:12px 16px;border-radius:14px;background:rgba(0,0,0,.38);' +
-      'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overflow-wrap:anywhere;';
+      'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);';
+
+    const captionText = document.createElement('span');
+    captionText.textContent = status.text;
+    captionText.style.cssText = 'color:white;font-size:17px;line-height:1.4;text-align:center;overflow-wrap:anywhere;';
+    box.appendChild(captionText);
+
+    if (isViewingMyStatus) {
+      const editButton = document.createElement('button');
+      editButton.className = 'story-caption-edit-button';
+      editButton.textContent = '✎';
+      editButton.title = 'Edit caption';
+      editButton.style.cssText = 'flex-shrink:0;width:38px;height:38px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.16);color:white;font-size:21px;cursor:pointer;';
+      editButton.onclick = e => {
+        e.stopPropagation();
+        openStoryCaptionEditor(status);
+      };
+      box.appendChild(editButton);
+    }
   }
 
-  function openStoryCaptionEditor(status) {
+function openStoryCaptionEditor(status) {
     const editor = document.createElement('div');
     editor.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;padding:20px;';
 
@@ -6459,31 +6640,7 @@ async function confirmPostStatus() {
     }
 
     content.innerHTML = mediaHTML;
-    if (isViewingMyStatus) {
-      const editButton = document.createElement('button');
-      editButton.textContent = '✎';
-      editButton.title = 'Edit caption';
-      editButton.style.cssText = 'position:absolute;top:55px;right:18px;z-index:8;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.13);backdrop-filter:blur(12px);color:white;font-size:23px;';
-      editButton.onclick = e => {
-        e.stopPropagation();
-        openStoryCaptionEditor(status);
-      };
-      content.appendChild(editButton);
-    }
-
-
-    if (status.text && status.text.trim()) {
-      const captionBox = document.createElement('div');
-      captionBox.className = 'story-caption-overlay';
-      captionBox.textContent = status.text;
-      captionBox.style.cssText = 'position:absolute;left:18px;right:18px;bottom:' +
-        (isViewingMyStatus ? '105px' : '28px') +
-        ';z-index:4;text-align:center;color:white;font-size:17px;line-height:1.4;' +
-        'padding:12px 16px;border-radius:14px;background:rgba(0,0,0,.38);' +
-        'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);' +
-        'overflow-wrap:anywhere;';
-      content.appendChild(captionBox);
-    }
+    updateStoryCaptionDisplay(status);
 
     const bar = progressContainer.children[currentStatusIndex]?.firstElementChild;
 
@@ -6605,8 +6762,17 @@ async function confirmPostStatus() {
 
   // Prevent clicks on the viewer content from closing it accidentally
   document.getElementById('status-viewer-content').addEventListener('click', (e) => {
-    // We let the tap zones handle the clicks
+    if (e.target.closest('.story-caption-edit-button')) return;
+
     e.stopPropagation();
+
+    if (e.clientX < window.innerWidth * 0.25) {
+      prevStatus();
+    } else if (e.clientX > window.innerWidth * 0.75) {
+      nextStatus();
+    } else {
+      toggleStoryPause();
+    }
   });
 </script>
 
