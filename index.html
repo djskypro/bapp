@@ -2762,6 +2762,7 @@
 <!-- STORIES MEDIA PREVIEW -->
 <div id="status-preview-modal" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(0,0,0,.96); flex-direction:column; align-items:center; justify-content:center; padding:20px; box-sizing:border-box;">
   <div id="preview-media-container" style="position:relative; width:100%; max-width:500px; max-height:70vh; overflow:hidden; border-radius:15px;"></div>
+  <textarea id="story-caption-input" placeholder="Write something about this Story..." maxlength="300" style="width:100%;max-width:500px;min-height:55px;max-height:110px;margin-top:14px;padding:14px 16px;box-sizing:border-box;resize:none;border-radius:16px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:white;outline:none;font-size:15px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);"></textarea>
   <div style="display:flex; gap:15px; margin-top:25px; width:100%; max-width:500px;">
     <button onclick="closePreview()" style="flex:1; padding:14px; border:0; border-radius:25px; background:#555; color:white; font-weight:bold;">Cancel</button>
     <button onclick="confirmPostStatus()" style="flex:1; padding:14px; border:0; border-radius:25px; background:#25D366; color:#111; font-weight:bold;">Post Story</button>
@@ -5809,6 +5810,7 @@ async function confirmPostStatus() {
   }
 
   const filesToUpload = pendingStatusMediaArray.slice();
+  const caption = document.getElementById("story-caption-input").value.trim();
 
   try {
     showToast("Uploading stories...");
@@ -5839,7 +5841,7 @@ async function confirmPostStatus() {
       socket.send(JSON.stringify({
         type: 'add_status',
         username: myBappId,
-        text: null,
+        text: caption,
         media: mediaUrl
       }));
     });
@@ -6138,6 +6140,19 @@ async function confirmPostStatus() {
     }
 
     content.innerHTML = mediaHTML;
+
+    if (status.text && status.text.trim()) {
+      const captionBox = document.createElement('div');
+      captionBox.textContent = status.text;
+      captionBox.style.cssText = 'position:absolute;left:18px;right:18px;bottom:' +
+        (isViewingMyStatus ? '105px' : '28px') +
+        ';z-index:4;text-align:center;color:white;font-size:17px;line-height:1.4;' +
+        'padding:12px 16px;border-radius:14px;background:rgba(0,0,0,.38);' +
+        'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);' +
+        'overflow-wrap:anywhere;';
+      content.appendChild(captionBox);
+    }
+
     const bar = progressContainer.children[currentStatusIndex]?.firstElementChild;
 
     if (isStatusVideo) {
