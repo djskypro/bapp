@@ -1110,12 +1110,34 @@
   .status-progress-bar {
     height: 100%; width: 0%; background: white;
   }
-  /* Tap Zones for Next/Prev */
+  /* Transparent glass Story controls */
   .tap-zone {
-    position: absolute; top: 0; bottom: 0; width: 30%; z-index: 2; cursor: pointer;
+    position:absolute; top:0; bottom:0; z-index:2;
+    display:flex; align-items:center; box-sizing:border-box;
+    cursor:pointer;
   }
-  .tap-zone.left { left: 0; }
-  .tap-zone.right { right: 0; width: 70%; }
+  .tap-zone.left {
+    left:0; width:25%; justify-content:flex-start; padding-left:14px;
+  }
+  .tap-zone.right {
+    right:0; width:25%; justify-content:flex-end; padding-right:14px;
+  }
+  .tap-zone.center { left:25%; width:50%; }
+  .story-nav-button {
+    width:43px; height:58px; border-radius:18px;
+    display:flex; align-items:center; justify-content:center;
+    color:rgba(255,255,255,.85); font-size:34px; font-weight:300;
+    background:rgba(255,255,255,.055);
+    border:1px solid rgba(255,255,255,.22);
+    backdrop-filter:blur(14px);
+    -webkit-backdrop-filter:blur(14px);
+    pointer-events:none;
+    transition:background .12s, border-color .12s, transform .12s;
+  }
+  .tap-zone:active .story-nav-button {
+    color:#fff; background:rgba(255,255,255,.32);
+    border-color:#fff; transform:scale(.94);
+  }
 </style>
 
 <style>
@@ -2753,8 +2775,13 @@
     <div class="close-status" onclick="closeStatusViewer()">✕</div>
   </div>
   <div class="status-progress-container" id="status-progress-container"></div>
-  <div class="tap-zone left" onclick="prevStatus()"></div>
-  <div class="tap-zone right" onclick="nextStatus()"></div>
+  <div class="tap-zone left" onclick="prevStatus()">
+    <span class="story-nav-button">‹</span>
+  </div>
+  <div class="tap-zone center" onclick="toggleStoryPause()"></div>
+  <div class="tap-zone right" onclick="nextStatus()">
+    <span class="story-nav-button">›</span>
+  </div>
   <div class="status-viewer-content" id="status-viewer-content">
     <!-- Content injected here -->
   </div>
@@ -6082,59 +6109,69 @@ async function confirmPostStatus() {
     }
 
     progressContainer.innerHTML = '';
+
     currentUserStatuses.forEach((s, i) => {
-        const bg = document.createElement('div');
-        bg.className = 'status-progress-bg';
-        const bar = document.createElement('div');
-        bar.className = 'status-progress-bar';
-        if (i < currentStatusIndex) bar.style.width = '100%';
-        bg.appendChild(bar);
-        progressContainer.appendChild(bg);
+      const bg = document.createElement('div');
+      bg.className = 'status-progress-bg';
+      const bar = document.createElement('div');
+      bar.className = 'status-progress-bar';
+      if (i < currentStatusIndex) bar.style.width = '100%';
+      bg.appendChild(bar);
+      progressContainer.appendChild(bg);
     });
 
     const isStatusVideo = status.media &&
-        (status.media.startsWith('data:video') || /(?:^|\/)vid_[^/?]+/i.test(status.media));
+      (status.media.startsWith('data:video') || /(?:^|\/)vid_[^/?]+/i.test(status.media));
 
     let mediaHTML = isStatusVideo
-        ? `<video src="${status.media}" autoplay controls playsinline style="max-width:100%; max-height:100%;"></video>`
-        : `<img src="${status.media}" style="max-width:100%; max-height:100%; object-fit:contain;">`;
+      ? `<video src="${status.media}" autoplay playsinline style="max-width:100%;max-height:100%;"></video>`
+      : `<img src="${status.media}" style="max-width:100%;max-height:100%;object-fit:contain;">`;
 
     if (isViewingMyStatus) {
-      const viewersList = status.views && status.views.length > 0 ? status.views.join(', ') : 'No views yet';
+      const viewersList = status.views && status.views.length > 0
+        ? status.views.join(', ') : 'No views yet';
       mediaHTML += `
-        <div style="position:absolute; bottom:0; left:0; right:0; background:rgba(0,0,0,0.7); padding:15px; color:white; border-top-left-radius:20px; border-top-right-radius:20px;">
-          <div style="font-size:12px; margin-bottom:5px; opacity:0.7;">Seen by (${status.views ? status.views.length : 0})</div>
-          <div style="font-size:14px; max-height:60px; overflow-y:auto;">${viewersList}</div>
-        </div>
-      `;
+        <div style="position:absolute;bottom:0;left:0;right:0;background:rgba(0,0,0,.7);padding:15px;color:white;border-top-left-radius:20px;border-top-right-radius:20px;">
+          <div style="font-size:12px;margin-bottom:5px;opacity:.7;">Seen by (${status.views ? status.views.length : 0})</div>
+          <div style="font-size:14px;max-height:60px;overflow-y:auto;">${viewersList}</div>
+        </div>`;
     }
 
     content.innerHTML = mediaHTML;
-
     const bar = progressContainer.children[currentStatusIndex]?.firstElementChild;
 
     if (isStatusVideo) {
       const video = content.querySelector('video');
 
-      video.addEventListener('loadedmetadata', () => {
-        if (!video.isConnected || !Number.isFinite(video.duration)) return;
-        if (bar) {
-          bar.style.transition = `width ${video.duration}s linear`;
-          setTimeout(() => {
-            if (video.isConnected) bar.style.width = '100%';
-          }, 50);
-        }
-      });
+      const updateProgress = () => {
+        if (!video.isConnected || !Number.isFinite(video.duration) || video.duration <= 0) return;
+        if (bar) bar.style.width = `${video.currentTime / video.duration * 100}%`;
+      };
 
+      video.addEventListener('loadedmetadata', updateProgress);
+      video.addEventListener('timeupdate', updateProgress);
+      video.addEventListener('playing', updateProgress);
       video.addEventListener('ended', () => {
         if (video.isConnected) nextStatus();
       });
     } else {
       if (bar) {
+        bar.style.width = '0%';
         bar.style.transition = 'width 5s linear';
         setTimeout(() => { bar.style.width = '100%'; }, 50);
       }
-      currentViewerTimeout = setTimeout(() => { nextStatus(); }, 5000);
+      currentViewerTimeout = setTimeout(() => nextStatus(), 5000);
+    }
+  }
+
+  function toggleStoryPause() {
+    const video = document.querySelector('#status-viewer-content video');
+    if (!video) return;
+
+    if (video.paused) {
+      video.play().catch(() => {});
+    } else {
+      video.pause();
     }
   }
 
