@@ -6096,6 +6096,89 @@ async function confirmPostStatus() {
     renderCurrentViewerItem();
   }
 
+  function updateStoryCaptionDisplay(status) {
+    const content = document.getElementById('status-viewer-content');
+    let box = content.querySelector('.story-caption-overlay');
+
+    if (!status.text || !status.text.trim()) {
+      if (box) box.remove();
+      return;
+    }
+
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'story-caption-overlay';
+      content.appendChild(box);
+    }
+
+    box.textContent = status.text;
+    box.style.cssText = 'position:absolute;left:18px;right:18px;bottom:' +
+      (isViewingMyStatus ? '105px' : '28px') +
+      ';z-index:4;text-align:center;color:white;font-size:17px;line-height:1.4;' +
+      'padding:12px 16px;border-radius:14px;background:rgba(0,0,0,.38);' +
+      'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overflow-wrap:anywhere;';
+  }
+
+  function openStoryCaptionEditor(status) {
+    const editor = document.createElement('div');
+    editor.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;padding:20px;';
+
+    const panel = document.createElement('div');
+    panel.style.cssText = 'width:100%;max-width:420px;padding:20px;border-radius:20px;background:#141917;border:1px solid rgba(255,255,255,.15);';
+
+    const heading = document.createElement('div');
+    heading.textContent = 'Edit Story Caption';
+    heading.style.cssText = 'color:white;font-size:18px;font-weight:bold;margin-bottom:14px;';
+
+    const input = document.createElement('textarea');
+    input.value = status.text || '';
+    input.maxLength = 300;
+    input.placeholder = 'Write your caption...';
+    input.style.cssText = 'width:100%;min-height:110px;box-sizing:border-box;padding:13px;border-radius:13px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.15);color:white;font-size:15px;resize:vertical;outline:none;';
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:12px;margin-top:16px;';
+
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    cancel.style.cssText = 'flex:1;padding:13px;border:0;border-radius:22px;background:#343b37;color:white;';
+    cancel.onclick = () => editor.remove();
+
+    const save = document.createElement('button');
+    save.textContent = 'Save Changes';
+    save.style.cssText = 'flex:1;padding:13px;border:0;border-radius:22px;background:#00e640;color:#071009;font-weight:bold;';
+    save.onclick = () => {
+      if (socket.readyState !== WebSocket.OPEN) {
+        showToast('Connection unavailable. Try again.');
+        return;
+      }
+
+      const newText = input.value.trim();
+      socket.send(JSON.stringify({
+        type: 'edit_status',
+        statusId: status.id,
+        text: newText
+      }));
+
+      status.text = newText;
+      const savedStatus = activeStatuses.find(s => s.id === status.id);
+      if (savedStatus) savedStatus.text = newText;
+
+      updateStoryCaptionDisplay(status);
+      editor.remove();
+      showToast('Caption updated.');
+    };
+
+    actions.append(cancel, save);
+    panel.append(heading, input, actions);
+    editor.appendChild(panel);
+    editor.addEventListener('click', e => {
+      if (e.target === editor) editor.remove();
+    });
+    document.body.appendChild(editor);
+    input.focus();
+  }
+
   function renderCurrentViewerItem() {
     const status = currentUserStatuses[currentStatusIndex];
     const content = document.getElementById('status-viewer-content');
@@ -6140,9 +6223,22 @@ async function confirmPostStatus() {
     }
 
     content.innerHTML = mediaHTML;
+    if (isViewingMyStatus) {
+      const editButton = document.createElement('button');
+      editButton.textContent = '✎';
+      editButton.title = 'Edit caption';
+      editButton.style.cssText = 'position:absolute;top:55px;right:18px;z-index:8;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.13);backdrop-filter:blur(12px);color:white;font-size:23px;';
+      editButton.onclick = e => {
+        e.stopPropagation();
+        openStoryCaptionEditor(status);
+      };
+      content.appendChild(editButton);
+    }
+
 
     if (status.text && status.text.trim()) {
       const captionBox = document.createElement('div');
+      captionBox.className = 'story-caption-overlay';
       captionBox.textContent = status.text;
       captionBox.style.cssText = 'position:absolute;left:18px;right:18px;bottom:' +
         (isViewingMyStatus ? '105px' : '28px') +
@@ -6231,7 +6327,19 @@ async function confirmPostStatus() {
         activeStatuses.push(data.status);
         renderStatuses();
       }
-      if(data.type !== 'statuses_list' && data.type !== 'new_status') {
+      if (data.type === 'status_updated') {
+        const index = activeStatuses.findIndex(s => s.id === data.status.id);
+        if (index !== -1) activeStatuses[index] = data.status;
+
+        const ownIndex = currentUserStatuses.findIndex(s => s.id === data.status.id);
+        if (ownIndex !== -1) currentUserStatuses[ownIndex] = data.status;
+
+        if (currentUserStatuses[currentStatusIndex]?.id === data.status.id) {
+          updateStoryCaptionDisplay(data.status);
+        }
+        renderStatuses();
+      }
+      if(data.type !== 'statuses_list' && data.type !== 'new_status' && data.type !== 'status_updated') {
          oldSocketStatus.call(socket, event); 
       }
     } catch(err) { oldSocketStatus.call(socket, event); }

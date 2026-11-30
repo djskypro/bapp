@@ -197,6 +197,25 @@ wss.on('connection', (ws) => {
         }
 
         
+        if (data.type === 'edit_status') {
+            let statuses = JSON.parse(fs.readFileSync(STATUSES_FILE));
+            const status = statuses.find(s => s.id === data.statusId);
+
+            if (status && ws.bappUsername === status.username) {
+                status.text = String(data.text || '').slice(0, 300);
+                fs.writeFileSync(STATUSES_FILE, JSON.stringify(statuses));
+
+                wss.clients.forEach(client => {
+                    if (client.readyState === 1) {
+                        client.send(JSON.stringify({
+                            type: 'status_updated',
+                            status: status
+                        }));
+                    }
+                });
+            }
+        }
+
         if (data.type === 'view_status') {
             let statuses = JSON.parse(fs.readFileSync(STATUSES_FILE));
             let status = statuses.find(s => s.id === data.statusId);
