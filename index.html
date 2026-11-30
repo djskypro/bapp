@@ -1088,10 +1088,12 @@
   .status-progress-bar {
     height: 100%; width: 0%; background: white; transition: width 5s linear;
   }
-  .status-viewer-content {
-    flex: 1; display: flex; justify-content: center; align-items: center; position: relative;
-  }
-  .status-viewer-content img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  
+.story-blur-backdrop { position:absolute; inset:0; z-index:0; overflow:hidden; pointer-events:none; background:#080b0a; }
+.story-blur-media { width:100%; height:100%; object-fit:cover; filter:blur(38px) brightness(.68); transform:scale(1.18); }
+.story-blur-shade { position:absolute; inset:0; background:rgba(5,8,7,.25); }
+.status-viewer-content { flex:1; min-height:0; display:flex; justify-content:center; align-items:center; position:relative; margin:105px 24px 72px; border-radius:26px; overflow:hidden; background:rgba(10,13,12,.48); border:1px solid rgba(255,255,255,.22); box-shadow:0 18px 55px rgba(0,0,0,.42); z-index:1; }
+  .status-viewer-content img, .status-viewer-content video { max-width:100%; max-height:100%; object-fit:contain; border-radius:22px; }
   .status-viewer-text { font-size: 32px; color: white; text-align: center; padding: 20px; font-weight: bold; }
   .status-viewer-header {
     position: absolute; top: 40px; left: 20px; right: 20px; display: flex; justify-content: space-between; color: white; z-index: 3;
@@ -2771,6 +2773,7 @@
 
 <!-- FULL SCREEN STATUS VIEWER -->
 <div id="status-viewer">
+  <div id="status-blur-backdrop" class="story-blur-backdrop" aria-hidden="true"><div class="story-blur-shade"></div></div>
   <div class="status-viewer-header">
     <div style="font-weight: bold; font-size: 18px;" id="viewer-username">User</div>
     <div class="close-status" onclick="closeStatusViewer()">✕</div>
@@ -6208,6 +6211,30 @@ async function confirmPostStatus() {
     const isStatusVideo = status.media &&
       (status.media.startsWith('data:video') || /(?:^|\/)vid_[^/?]+/i.test(status.media));
 
+
+    const blurLayer = document.getElementById('status-blur-backdrop');
+    if (blurLayer) {
+      const oldBlur = blurLayer.querySelector('.story-blur-media');
+      if (oldBlur) {
+        oldBlur.pause?.();
+        oldBlur.removeAttribute('src');
+        oldBlur.load?.();
+        oldBlur.remove();
+      }
+      if (status.media) {
+        const blurMedia = document.createElement(isStatusVideo ? 'video' : 'img');
+        blurMedia.className = 'story-blur-media';
+        blurMedia.src = status.media;
+        if (isStatusVideo) {
+          blurMedia.muted = true;
+          blurMedia.loop = true;
+          blurMedia.autoplay = true;
+          blurMedia.playsInline = true;
+          blurMedia.play().catch(() => {});
+        }
+        blurLayer.insertBefore(blurMedia, blurLayer.firstChild);
+      }
+    }
     let mediaHTML = isStatusVideo
       ? `<video src="${status.media}" autoplay playsinline style="max-width:100%;max-height:100%;"></video>`
       : `<img src="${status.media}" style="max-width:100%;max-height:100%;object-fit:contain;">`;
