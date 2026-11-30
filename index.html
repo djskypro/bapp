@@ -5923,6 +5923,117 @@ async function confirmPostStatus() {
         return bLatest - aLatest;
       })
       .forEach(user => createCard(user, userStatuses[user]));
+
+    renderHomeStories();
+  }
+
+  // --- HOME STORIES: WHATSAPP-STYLE PROFILE RINGS ---
+  function renderHomeStories() {
+    const row = document.querySelector('#bapp-home-stories .bapp-story-row');
+    if (!row) return;
+
+    row.innerHTML = '';
+
+    const profiles = JSON.parse(localStorage.getItem('bapp_profiles')) || {};
+    const grouped = {};
+
+    activeStatuses.forEach(status => {
+      if (!grouped[status.username]) grouped[status.username] = [];
+      grouped[status.username].push(status);
+    });
+
+    Object.values(grouped).forEach(items =>
+      items.sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0))
+    );
+
+    const users = Object.keys(grouped).filter(u => u !== myBappId);
+    users.sort((a, b) =>
+      Number(grouped[b][grouped[b].length - 1].timestamp || 0) -
+      Number(grouped[a][grouped[a].length - 1].timestamp || 0)
+    );
+
+    const orderedUsers = [myBappId, ...users];
+
+    orderedUsers.forEach(username => {
+      const isOwn = username === myBappId;
+      const stories = grouped[username] || [];
+      const profile = isOwn ? myProfile : (profiles[username] || {});
+      const displayName = isOwn ? 'My Story' : (profile.name || username);
+
+      const item = document.createElement('div');
+      item.className = 'bapp-story';
+
+      const ring = document.createElement('div');
+      ring.className = 'bapp-story-ring';
+
+      if (stories.length) {
+        const gap = Math.min(5, 360 / stories.length * 0.12);
+        const segment = 360 / stories.length;
+        const stops = [];
+
+        stories.forEach((story, i) => {
+          const color = (story.views || []).includes(myBappId)
+            ? '#737d78' : '#00e640';
+          const start = i * segment;
+          const end = (i + 1) * segment;
+          stops.push(`${color} ${start}deg ${end - gap}deg`);
+          stops.push(`transparent ${end - gap}deg ${end}deg`);
+        });
+
+        ring.style.background = `conic-gradient(${stops.join(',')})`;
+        ring.style.border = '0';
+        ring.style.padding = '3px';
+      } else {
+        ring.style.background = 'transparent';
+        ring.style.border = '2px dashed #38b889';
+        ring.style.padding = '3px';
+      }
+
+      ring.style.boxSizing = 'border-box';
+      ring.style.position = 'relative';
+
+      const avatar = document.createElement('img');
+      avatar.src = profile.avatar ||
+        'https://ui-avatars.com/api/?name=' +
+        encodeURIComponent((displayName || username).slice(0, 2)) +
+        '&background=random';
+      avatar.alt = displayName;
+      avatar.style.cssText =
+        'width:100%;height:100%;border-radius:50%;object-fit:cover;' +
+        'border:2px solid #090c0b;box-sizing:border-box;';
+
+      ring.appendChild(avatar);
+
+      if (isOwn) {
+        const add = document.createElement('span');
+        add.textContent = '+';
+        add.style.cssText =
+          'position:absolute;right:-3px;bottom:-2px;width:19px;height:19px;' +
+          'border-radius:50%;background:#00e640;color:#07100a;' +
+          'border:2px solid #090c0b;display:flex;align-items:center;' +
+          'justify-content:center;font-size:16px;font-weight:bold;line-height:1;';
+        ring.appendChild(add);
+      }
+
+      const label = document.createElement('span');
+      label.textContent = displayName;
+      label.style.cssText =
+        'max-width:62px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+
+      item.appendChild(ring);
+      item.appendChild(label);
+
+      item.onclick = () => {
+        if (isOwn) {
+          if (stories.length) viewMyUpdates();
+          else postStatus();
+        } else {
+          startViewing(username);
+        }
+      };
+
+      row.appendChild(item);
+    });
   }
 
   // --- VIEWER LOGIC ---
