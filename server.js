@@ -75,6 +75,8 @@ server.listen(process.env.PORT || 2222, () => {
 });
 
 const bappUsers = new Map();
+const pendingOfflineSync = new Map();
+const seenBappUsers = new Set();
 let allUsers = JSON.parse(fs.readFileSync(USERS_FILE));
 
 const stealthUsers = new Set();
@@ -165,6 +167,39 @@ wss.on('connection', (ws) => {
 
 
         
+        if (data.type === 'story_comment') {
+            const statusId = String(data.statusId || '');
+            const text = String(data.text || '').trim().slice(0, 300);
+            const username = ws.bappUsername;
+
+            if (statusId && text && username) {
+                let statuses = JSON.parse(fs.readFileSync(STATUSES_FILE));
+                const status = statuses.find(s => s.id === statusId);
+
+                if (status) {
+                    if (!Array.isArray(status.comments)) status.comments = [];
+                    const comment = {
+                        id: Date.now().toString(),
+                        username,
+                        text,
+                        timestamp: Date.now()
+                    };
+                    status.comments.push(comment);
+                    fs.writeFileSync(STATUSES_FILE, JSON.stringify(statuses));
+
+                    wss.clients.forEach(client => {
+                        if (client.readyState === 1) {
+                            client.send(JSON.stringify({
+                                type: 'story_comment_added',
+                                statusId,
+                                comment
+                            }));
+                        }
+                    });
+                }
+            }
+        }
+
         if (data.type === 'get_statuses') {
             let statuses = [];
             try { statuses = JSON.parse(fs.readFileSync(STATUSES_FILE)); } catch(e) {}
@@ -232,12 +267,36 @@ wss.on('connection', (ws) => {
             const uname = String(data.username || '').trim().toLowerCase();
             const prof = data.profile || { name: uname };
             if (uname) {
+        const previousSocket = bappUsers.get(uname);
+        if (previousSocket !== ws) {
+            if (seenBappUsers.has(uname)) {
+                console.log(`🔄 Back online: ${uname}`);
+            } else {
+                seenBappUsers.add(uname);
+                console.log(`🟢 Connected: ${uname}`);
+            }
+        }
+
                 bappUsers.set(uname, ws);
             ws.bappUsername = uname;
             if (data.stealthMode) stealthUsers.add(uname);
             else stealthUsers.delete(uname);
             broadcastOnlineUsers();
             flushStealthReceiptsForSender(uname);
+        try {
+            const db = fs.existsSync(DB_FILE)
+                ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8') || '{}')
+                : {};
+            const batch = Array.isArray(db[uname]) ? db[uname].slice() : [];
+            if (batch.length && ws.readyState === 1) {
+                pendingOfflineSync.set(uname, { ws, messages: batch });
+                ws.send(JSON.stringify({ type: 'offline_messages', messages: batch }));
+                console.log(`📨 Sending ${batch.length} offline message(s) to ${uname}`);
+            }
+        } catch (e) {
+            console.error('❌ Offline sync error:', e.message);
+        }
+
                 const users = fs.existsSync(USERS_FILE) ? JSON.parse(fs.readFileSync(USERS_FILE) || "{}") : {};
                 users[uname] = prof;
                 allUsers = users;
@@ -355,7 +414,34 @@ wss.on('connection', (ws) => {
             }
         }
 
-        if (data.type === 'send_message') {
+        if (data.type === 'sync_ack') {
+    const username = ws.bappUsername;
+    const pending = username && pendingOfflineSync.get(username);
+    if (pending && pending.ws === ws) {
+        try {
+            const db = fs.existsSync(DB_FILE)
+                ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8') || '{}')
+                : {};
+            const current = Array.isArray(db[username]) ? db[username] : [];
+            const batch = pending.messages;
+            const matches = current.length >= batch.length &&
+                batch.every((msg, i) => JSON.stringify(current[i]) === JSON.stringify(msg));
+
+            if (matches) {
+                db[username] = current.slice(batch.length);
+                fs.writeFileSync(DB_FILE, JSON.stringify(db));
+                console.log(`✅ Offline sync complete for ${username}`);
+            } else {
+                console.log(`⚠️ Offline queue changed; kept messages for ${username}`);
+            }
+        } catch (e) {
+            console.error('❌ Offline ACK error:', e.message);
+        }
+        pendingOfflineSync.delete(username);
+    }
+}
+
+if (data.type === 'send_message') {
             const { to, from, text, isImage, isVoice, msgId, replyData, isWhisper, isVideo, bubbleColor, isGroup, groupMembers } = data;
             const cleanTo = to ? to.trim().toLowerCase() : null;
             if (!cleanTo) return;
@@ -472,25 +558,15 @@ wss.on('connection', (ws) => {
     });
 
     ws.on('close', () => {
-        // Find who disconnected and broadcast
-        let disconnectedUser = null;
-        for (let [username, clientWs] of bappUsers.entries()) {
-            if (clientWs === ws) {
-                disconnectedUser = username;
-                break;
-            }
-        }
-        if (disconnectedUser) {
-            bappUsers.delete(disconnectedUser);
-            broadcastOnlineUsers();
-        }
-        for (let [userId, userWs] of bappUsers.entries()) {
-            if (userWs === ws) {
-                bappUsers.delete(userId);
-                console.log(`🔴 Disconnected: ${userId}`);
-            }
-        }
-    });
+    const username = ws.bappUsername;
+    if (username && bappUsers.get(username) === ws) {
+        bappUsers.delete(username);
+        const pending = pendingOfflineSync.get(username);
+        if (pending && pending.ws === ws) pendingOfflineSync.delete(username);
+        console.log(`🔴 Disconnected: ${username}`);
+        broadcastOnlineUsers();
+    }
+});
 });
 
 // --- HEARTBEAT: drop dead sockets ---
