@@ -309,9 +309,58 @@ wss.on('connection', (ws) => {
             }
         }
 
+
+        if (data.type === 'get_discover_users') {
+            const me = String(data.from || '').trim().toLowerCase();
+            const sendResults = (users) => {
+                const matches = Object.keys(users || {})
+                    .filter(username => {
+                        const name = username.toLowerCase();
+                        const profile = users[username] || {};
+                        return name !== me && profile.profileVisibility !== 'private';
+                    })
+                    .map(username => ({
+                        username,
+                        profile: users[username] || { name: username }
+                    }));
+                ws.send(JSON.stringify({ type: 'discover_users', matches }));
+            };
+
+            if (supabase) {
+                supabase.from('user').select('username, profile').then(({ data: rows, error }) => {
+                    if (error) {
+                        console.error("Supabase discover users:", error.message);
+                        ws.send(JSON.stringify({ type: 'discover_users', matches: [] }));
+                        return;
+                    }
+                    const users = {};
+                    (rows || []).forEach(row => {
+                        if (row.username) users[row.username] = row.profile || { name: row.username };
+                    });
+                    sendResults(users);
+                });
+            } else {
+                let users = {};
+                try {
+                    users = fs.existsSync(USERS_FILE)
+                        ? JSON.parse(fs.readFileSync(USERS_FILE, 'utf8') || '{}')
+                        : {};
+                } catch (e) {}
+                if (!Object.keys(users).length && typeof allUsers === 'object' && allUsers) {
+                    users = allUsers;
+                }
+                sendResults(users);
+            }
+            return;
+        }
+
         if (data.type === 'search_user') {
             const query = String(data.query || '').trim().toLowerCase();
             const me = String(data.from || '').trim().toLowerCase();
+            if (!query) {
+                ws.send(JSON.stringify({ type: 'search_result', matches: [] }));
+                return;
+            }
             if (supabase) {
                 supabase.from('user').select('username, profile').ilike('username', `%${query}%`).then(({ data: rows, error }) => {
                     if (error) {
@@ -320,7 +369,11 @@ wss.on('connection', (ws) => {
                         return;
                     }
                     const matches = (rows || [])
-                        .filter(r => String(r.username || '').toLowerCase() !== me)
+                        .filter(r => {
+                            const u = String(r.username || '').toLowerCase();
+                            const privateProfile = r.profile && r.profile.profileVisibility === 'private';
+                            return u !== me && (!privateProfile || u === query);
+                        })
                         .map(r => ({ username: r.username, profile: r.profile || { name: r.username } }));
                     ws.send(JSON.stringify({ type: 'search_result', matches }));
                 });
@@ -329,9 +382,40 @@ wss.on('connection', (ws) => {
                 try { users = fs.existsSync(USERS_FILE) ? JSON.parse(fs.readFileSync(USERS_FILE, "utf8") || "{}") : {}; } catch (e) {}
                 if (Object.keys(users).length === 0 && typeof allUsers === "object" && allUsers) users = allUsers;
                 const matches = Object.keys(users)
-                    .filter(u => u.toLowerCase().includes(query) && u.toLowerCase() !== me)
+                    .filter(u => {
+                    const name = u.toLowerCase();
+                    const privateProfile = users[u] && users[u].profileVisibility === 'private';
+                    return name !== me && name.includes(query) && (!privateProfile || name === query);
+                })
                     .map(u => ({ username: u, profile: users[u] }));
                 ws.send(JSON.stringify({ type: 'search_result', matches }));
+            }
+        }
+
+        if (data.type === 'get_profile') {
+            const target = String(data.username || '').trim().toLowerCase();
+            if (!target) return;
+
+            if (supabase) {
+                supabase.from('user').select('username, profile')
+                    .eq('username', target).maybeSingle()
+                    .then(({ data: row, error }) => {
+                        ws.send(JSON.stringify({
+                            type: 'profile_data',
+                            username: target,
+                            profile: !error && row ? row.profile : null
+                        }));
+                    });
+            } else {
+                let users = {};
+                try {
+                    users = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8') || '{}');
+                } catch (e) {}
+                ws.send(JSON.stringify({
+                    type: 'profile_data',
+                    username: target,
+                    profile: users[target] || null
+                }));
             }
         }
 

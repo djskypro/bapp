@@ -2767,6 +2767,30 @@
   </div>
 </div>
 
+
+<!-- DISCOVER PEOPLE VIEW -->
+<div id="discover-view" class="view">
+  <div class="discover-header">
+    <button class="discover-back" onclick="closeDiscover()" aria-label="Back">←</button>
+    <div>
+      <div class="discover-eyebrow">BAPP COMMUNITY</div>
+      <h1>Discover People</h1>
+      <p>Find people and connect.</p>
+    </div>
+  </div>
+  <div class="discover-search-wrap">
+    <span>⌕</span>
+    <input id="discover-search" type="search" placeholder="Search people by username..." oninput="renderDiscoverUsers(this.value)" autocomplete="off">
+  </div>
+  <div class="discover-section-title">
+    <span>Public profiles</span>
+    <span id="discover-count">Loading...</span>
+  </div>
+  <div id="discover-users-list" class="discover-users-list">
+    <div class="discover-empty">Loading people...</div>
+  </div>
+</div>
+
 <!-- CHAT VIEW -->
 <div id="chat-view" class="view">
   <div class="chat-header">
@@ -2996,6 +3020,20 @@
       <textarea id="settings-bio" rows="3" placeholder="About me..."></textarea>
     </div>
     <div class="input-group">
+      <label>Social / Website Links (Maximum 3)</label>
+      <input id="settings-link-1" placeholder="Link 1 (https://...)">
+      <input id="settings-link-2" placeholder="Link 2 (https://...)">
+      <input id="settings-link-3" placeholder="Link 3 (https://...)">
+    </div>
+    <div class="input-group">
+      <label>Profile Discoverability</label>
+      <select id="settings-profile-visibility">
+        <option value="public">Public</option>
+        <option value="private">Private</option>
+      </select>
+    </div>
+
+    <div class="input-group">
       <label>Phone Number</label>
       <input type="tel" id="settings-phone" placeholder="+256...">
     </div>
@@ -3046,18 +3084,19 @@
   <div class="header" style="padding-top: 40px;">
     <div style="display:flex; align-items:center; gap:15px;">
       <div class="back-btn" onclick="closeContactInfo()">←</div>
-      <h1>Contact Info</h1>
+      <h1>Profile</h1>
     </div>
   </div>
   
   <div class="settings-content" style="align-items:center; display:flex; flex-direction:column;">
-    <img id="info-avatar" src="" style="width: 150px; height: 150px; border-radius: 50%; object-fit: cover; border: 3px solid var(--primary); margin-bottom: 15px;">
+    <img id="info-avatar" src="" style="width:150px;height:150px;border-radius:50%;object-fit:cover;border:2px solid rgba(255,255,255,.3);box-shadow:0 12px 35px rgba(0,0,0,.45),0 0 18px rgba(255,255,255,.08);margin-bottom:15px;">
     <h2 id="info-name" style="font-size:24px; margin-bottom:5px;">Name</h2>
     <div id="info-username" style="color:var(--text-muted); font-size:16px; margin-bottom:20px;">@username</div>
     
     <div style="width:100%; background:var(--search-bg); padding:15px; border-radius:12px; margin-bottom:10px;">
       <div style="font-size:12px; color:var(--text-muted); margin-bottom:5px;">Bio</div>
       <div id="info-bio" style="font-size:16px;">No bio yet</div>
+    <div id="info-social-links" style="width:100%;margin-bottom:12px;"></div>
     </div>
 
     <div style="width:100%; background:var(--search-bg); padding:15px; border-radius:12px; margin-bottom:10px;">
@@ -3580,6 +3619,13 @@
 
   // Listen for the Android Hardware Back Button
   window.addEventListener('popstate', function(event) {
+    if (window.profileReturnView === 'discover-view') {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.getElementById('discover-view').classList.add('active');
+      window.profileReturnView = null;
+      activeChatId = null;
+      return;
+    }
     // Check if the full screen image viewer is open
     const imgViewer = document.getElementById('full-image-viewer');
     if (imgViewer && imgViewer.style.display === 'flex') {
@@ -4180,6 +4226,12 @@ let pendingFileName = null;
     document.getElementById('settings-username').value = myBappId;
     document.getElementById('settings-name-input').value = myProfile.name;
     document.getElementById('settings-bio').value = myProfile.bio || '';
+    document.getElementById('settings-bio').maxLength = 150;
+    (myProfile.socialLinks || []).slice(0,3).forEach((link, i) => {
+      const field = document.getElementById('settings-link-' + (i + 1));
+      if (field) field.value = link.url || '';
+    });
+    document.getElementById('settings-profile-visibility').value = myProfile.profileVisibility || 'public';
     document.getElementById('settings-phone').value = myProfile.phone || '';
     document.getElementById('settings-location').value = myProfile.location || 'Unknown';
     document.getElementById('settings-avatar').src = myProfile.avatar;
@@ -4202,6 +4254,18 @@ let pendingFileName = null;
   function saveProfile() {
     myProfile.name = document.getElementById('settings-name-input').value || myBappId;
     myProfile.bio = document.getElementById('settings-bio').value;
+    myProfile.bio = myProfile.bio.slice(0, 150);
+    myProfile.socialLinks = [];
+    for (let i = 1; i <= 3; i++) {
+      const value = document.getElementById('settings-link-' + i).value.trim();
+      if (!value) continue;
+      try {
+        const url = new URL(value);
+        if (['https:', 'http:'].includes(url.protocol))
+          myProfile.socialLinks.push({url: url.href, label: url.hostname});
+      } catch(e) {}
+    }
+    myProfile.profileVisibility = document.getElementById('settings-profile-visibility').value;
     myProfile.phone = document.getElementById('settings-phone').value;
     myProfile.location = document.getElementById('settings-location').value;
     myProfile.autoLocation = document.getElementById('settings-auto-location').checked;
@@ -4270,6 +4334,112 @@ let pendingFileName = null;
     openChat(groupId);
   }
 
+
+  window.bappDiscoverUsers = [];
+
+  function openDiscover() {
+    history.pushState({ view: 'discover' }, '', '#discover');
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('discover-view').classList.add('active');
+    document.getElementById('bapp-ai-orb').style.display = 'none';
+    document.getElementById('discover-search').value = '';
+    document.getElementById('discover-count').textContent = 'Loading...';
+    document.getElementById('discover-users-list').innerHTML =
+      '<div class="discover-empty">Loading public profiles...</div>';
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'get_discover_users', from: myBappId }));
+    } else {
+      document.getElementById('discover-users-list').innerHTML =
+        '<div class="discover-empty">Connection unavailable. Please try again.</div>';
+      document.getElementById('discover-count').textContent = '';
+    }
+  }
+
+  function closeDiscover() {
+    window.profileReturnView = null;
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('main-view').classList.add('active');
+    document.getElementById('bapp-ai-orb').style.display = 'flex';
+    if (location.hash === '#discover') {
+      history.replaceState({ view: 'home' }, '', location.pathname + location.search);
+    }
+  }
+
+  function renderDiscoverUsers(query) {
+    const list = document.getElementById('discover-users-list');
+    const term = String(query || '').trim().toLowerCase();
+    const users = (window.bappDiscoverUsers || []).filter(user => {
+      const profile = user.profile || {};
+      return String(user.username || '').toLowerCase().includes(term) ||
+        String(profile.name || '').toLowerCase().includes(term);
+    });
+
+    list.replaceChildren();
+    document.getElementById('discover-count').textContent =
+      users.length + (users.length === 1 ? ' person' : ' people');
+
+    if (!users.length) {
+      list.innerHTML = '<div class="discover-empty">No public profiles found.</div>';
+      return;
+    }
+
+    users.forEach(user => {
+      const username = String(user.username || '');
+      const profile = user.profile || {};
+      const card = document.createElement('div');
+      card.className = 'discover-user-card';
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+
+      const avatar = document.createElement('img');
+      avatar.className = 'discover-user-avatar';
+      avatar.src = profile.avatar || 'https://ui-avatars.com/api/?name=' +
+        encodeURIComponent(username.slice(0, 2)) + '&background=18251d&color=ffffff';
+      avatar.alt = '';
+
+      const info = document.createElement('div');
+      info.className = 'discover-user-info';
+
+      const name = document.createElement('div');
+      name.className = 'discover-user-name';
+      name.textContent = profile.name || username;
+
+      const handle = document.createElement('div');
+      handle.className = 'discover-user-handle';
+      handle.textContent = '@' + username;
+
+      const bio = document.createElement('div');
+      bio.className = 'discover-user-bio';
+      bio.textContent = profile.bio || 'BAPP community member';
+
+      const arrow = document.createElement('div');
+      arrow.className = 'discover-user-arrow';
+      arrow.textContent = '›';
+
+      info.append(name, handle, bio);
+      card.append(avatar, info, arrow);
+      card.addEventListener('click', () => openDiscoverProfile(user));
+      card.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openDiscoverProfile(user);
+        }
+      });
+      list.appendChild(card);
+    });
+  }
+
+  function openDiscoverProfile(user) {
+    const username = String(user.username || '').trim();
+    if (!username) return;
+    const profiles = JSON.parse(localStorage.getItem('bapp_profiles') || '{}');
+    profiles[username] = user.profile || { name: username };
+    localStorage.setItem('bapp_profiles', JSON.stringify(profiles));
+    activeChatId = username;
+    window.profileReturnView = 'discover-view';
+    openContactInfo();
+  }
+
   function openContactInfo() {
     if (activeChatId && activeChatId.startsWith('group_')) { openGroupInfo(activeChatId); return; }
     history.pushState({ view: 'contact' }, '', '#contact');
@@ -4280,21 +4450,90 @@ let pendingFileName = null;
     document.getElementById('info-username').textContent = '@' + currentUsername;
     document.getElementById('info-avatar').src = p.avatar;
     document.getElementById('info-bio').textContent = p.bio || 'Hey there! I am using BAPP.';
+    const linksBox = document.getElementById('info-social-links');
+    linksBox.innerHTML = '';
+    (Array.isArray(p.socialLinks) ? p.socialLinks.slice(0, 3) : []).forEach(item => {
+      try {
+        const url = new URL(item.url);
+        if (!['http:', 'https:'].includes(url.protocol)) return;
+        const link = document.createElement('a');
+        link.href = url.href;
+        link.textContent = item.label || url.hostname;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.style.cssText = 'display:block;padding:9px 12px;margin-top:7px;border-radius:10px;background:var(--search-bg);color:var(--primary);text-decoration:none;';
+        linksBox.appendChild(link);
+      } catch (e) {}
+    });
     document.getElementById('info-phone').textContent = p.phone || 'Not shared';
     document.getElementById('info-location').textContent = p.location || 'Unknown';
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.getElementById('contact-info-view').classList.add('active');
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'get_profile', username: currentUsername }));
+    }
   }
   function closeContactInfo() {
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    if (window.profileReturnView === 'discover-view') {
+      document.getElementById('discover-view').classList.add('active');
+      window.profileReturnView = null;
+      activeChatId = null;
+      return;
+    }
     document.getElementById('chat-view').classList.add('active');
+    document.getElementById('bapp-ai-orb').style.display = 'flex';
   }
 
   socket.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data);
       
-      if (data.type === 'search_result') {
+      if (data.type === 'profile_data') {
+        const username = String(data.username || '').toLowerCase();
+        if (!username || !data.profile) return;
+        let profiles = JSON.parse(localStorage.getItem('bapp_profiles') || '{}');
+        profiles[username] = data.profile;
+        localStorage.setItem('bapp_profiles', JSON.stringify(profiles));
+
+        if (activeChatId === username &&
+            document.getElementById('contact-info-view').classList.contains('active')) {
+          const p = data.profile;
+          document.getElementById('info-name').textContent = p.name || username;
+          document.getElementById('info-avatar').src = p.avatar || '';
+          document.getElementById('info-bio').textContent = p.bio || 'Hey there! I am using BAPP.';
+          const box = document.getElementById('info-social-links');
+          box.innerHTML = '';
+          (Array.isArray(p.socialLinks) ? p.socialLinks.slice(0, 3) : []).forEach(item => {
+            try {
+              const url = new URL(item.url);
+              if (!['http:', 'https:'].includes(url.protocol)) return;
+              const link = document.createElement('a');
+              link.href = url.href;
+              link.textContent = item.label || url.hostname;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              link.style.cssText = 'display:block;padding:9px 12px;margin-top:7px;border-radius:10px;background:var(--search-bg);color:var(--primary);text-decoration:none;';
+              box.appendChild(link);
+            } catch (e) {}
+          });
+        }
+      }
+
+  
+      if (data.type === 'discover_users') {
+        window.bappDiscoverUsers = (data.matches || []).filter(user =>
+          user && user.username &&
+          String(user.username).toLowerCase() !== String(myBappId || '').toLowerCase() &&
+          (!user.profile || user.profile.profileVisibility !== 'private')
+        );
+        const search = document.getElementById('discover-search');
+        if (document.getElementById('discover-view').classList.contains('active')) {
+          renderDiscoverUsers(search ? search.value : '');
+        }
+      }
+
+    if (data.type === 'search_result') {
         const dropdown = document.getElementById('search-dropdown');
         dropdown.innerHTML = '';
         if (data.matches.length === 0) {
@@ -8332,7 +8571,41 @@ function openStoryCaptionEditor(status) {
     100% { transform: scale(1.1); }
   }
 </style>
-<div id="bapp-ai-orb" onclick="startBappAI()">🤖</div>
+
+<style id="bapp-discover-styles">
+#discover-view {
+  box-sizing:border-box; min-height:100vh; padding:34px 18px 110px;
+  overflow-y:auto; background:
+  radial-gradient(ellipse at 85% 5%,rgba(0,230,64,.13),transparent 42%),
+  radial-gradient(ellipse at 0% 55%,rgba(90,120,110,.10),transparent 48%),
+  linear-gradient(155deg,#090d0b,#101714 55%,#080b0a);
+  color:#f3f7f4;
+}
+.discover-header {display:flex;align-items:center;gap:15px;margin:10px 0 25px}
+.discover-back {width:43px;height:43px;flex:none;border:1px solid rgba(255,255,255,.13);border-radius:15px;background:rgba(255,255,255,.07);color:white;font-size:25px;backdrop-filter:blur(18px)}
+.discover-eyebrow {font-size:10px;letter-spacing:2.4px;color:#66df91;font-weight:700;margin-bottom:5px}
+.discover-header h1 {font-size:25px;margin:0;font-weight:750;letter-spacing:-.7px}
+.discover-header p {margin:5px 0 0;color:#9ca9a1;font-size:13px}
+.discover-search-wrap {height:52px;display:flex;align-items:center;gap:11px;padding:0 16px;border:1px solid rgba(255,255,255,.13);border-radius:18px;background:rgba(255,255,255,.075);box-shadow:inset 0 1px rgba(255,255,255,.08),0 12px 35px rgba(0,0,0,.16);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+.discover-search-wrap span {font-size:25px;color:#8fe8ad}
+.discover-search-wrap input {width:100%;border:0;outline:0;background:transparent;color:white;font-size:14px}
+.discover-search-wrap input::placeholder {color:#849189}
+.discover-section-title {display:flex;justify-content:space-between;align-items:center;margin:26px 2px 13px;font-size:14px;font-weight:700}
+#discover-count {font-size:11px;color:#8e9b93;font-weight:500}
+.discover-users-list {display:flex;flex-direction:column;gap:11px}
+.discover-user-card {display:flex;align-items:center;gap:13px;width:100%;box-sizing:border-box;padding:13px;border:1px solid rgba(255,255,255,.105);border-radius:20px;background:linear-gradient(125deg,rgba(255,255,255,.085),rgba(255,255,255,.035));box-shadow:inset 0 1px rgba(255,255,255,.07),0 9px 24px rgba(0,0,0,.13);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);cursor:pointer;text-align:left;color:white}
+.discover-user-card:active {transform:scale(.985)}
+.discover-user-avatar {width:52px;height:52px;flex:none;object-fit:cover;border-radius:50%;border:2px solid rgba(103,235,145,.55);box-shadow:0 0 16px rgba(0,230,64,.13)}
+.discover-user-info {min-width:0;flex:1}
+.discover-user-name {font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.discover-user-handle {font-size:12px;color:#8fe8ad;margin-top:4px}
+.discover-user-bio {font-size:11px;color:#9ca9a1;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.discover-user-arrow {font-size:23px;color:#7bd99a;padding:0 5px}
+.discover-empty {padding:35px 15px;text-align:center;color:#98a69d;font-size:13px;border:1px solid rgba(255,255,255,.08);border-radius:18px;background:rgba(255,255,255,.035)}
+#bapp-ai-orb {background:linear-gradient(145deg,#1b3326,#071b10)!important;box-shadow:0 8px 28px rgba(0,230,64,.22),inset 0 1px 2px rgba(255,255,255,.3)!important;border:1px solid rgba(120,255,165,.35);font-size:25px!important}
+</style>
+
+<div id="bapp-ai-orb" onclick="openDiscover()" aria-label="Discover People">⌕</div>
 
 <div id="full-image-viewer" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.95); z-index: 9999999; justify-content: center; align-items: center;" onclick="closeFullscreenMedia()">
   <div id="close-full-img" style="position: absolute; top: 20px; right: 20px; width: 45px; height: 45px; background: rgba(255,255,255,0.2); border-radius: 50%; display: flex; justify-content: center; align-items: center; color: white; font-size: 24px; font-weight: bold; cursor: pointer; z-index: 10000000;">✕</div>
