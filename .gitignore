@@ -5,3 +5,5 @@ media/
 offline_db.json
 users.json
 auth_info/
+
+.env

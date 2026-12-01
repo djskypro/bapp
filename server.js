@@ -130,6 +130,9 @@ function releaseStealthReceiptsForRecipient(recipient) {
 wss.on('connection', (ws) => {
     ws.on('message', async (message) => {
         const data = JSON.parse(message);
+        if (data.type === 'send_friend_request') {
+            console.log('FRIEND REQUEST RECEIVED:', ws.bappUsername, '->', data.username);
+        }
 
         // --- FORCE TRIVIA ROUTING ---
         if (data.type === 'rps_game') {
@@ -309,6 +312,339 @@ wss.on('connection', (ws) => {
             }
         }
 
+
+
+        // --- BAPP FRIENDS AND NOTIFICATIONS ---
+        if ([
+          'get_social_data',
+          'send_friend_request',
+          'respond_friend_request',
+          'accept_message_request',
+          'delete_message_request',
+          'mark_notifications_read'
+        ].includes(data.type)) {
+          const me = String(ws.bappUsername || '').trim().toLowerCase();
+
+          const reply = (payload) => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify(payload));
+            }
+          };
+
+          if (!me) {
+            reply({ type: 'social_error', message: 'Please reconnect first.' });
+            return;
+          }
+
+          if (!supabase) {
+            reply({ type: 'social_error', message: 'Social features require the database.' });
+            return;
+          }
+
+          try {
+            if (data.type === 'get_social_data') {
+              const [sent, received, notices, messageRequests] = await Promise.all([
+                supabase.from('friend_requests').select('*')
+                  .eq('sender_username', me).order('created_at', { ascending: false }),
+                supabase.from('friend_requests').select('*')
+                  .eq('receiver_username', me).order('created_at', { ascending: false }),
+                supabase.from('notifications').select('*')
+                  .eq('username', me).order('created_at', { ascending: false }).limit(100),
+                supabase.from('message_requests').select('*')
+                  .eq('receiver_username', me).eq('status', 'pending')
+                  .order('created_at', { ascending: false })
+              ]);
+
+              if (sent.error || received.error || notices.error || messageRequests.error) {
+                throw sent.error || received.error || notices.error || messageRequests.error;
+              }
+
+              const requests = [...(sent.data || []), ...(received.data || [])];
+              const active = requests.filter(r =>
+                !r.expires_at || new Date(r.expires_at).getTime() > Date.now()
+              );
+
+              const friends = [...new Set(active
+                .filter(r => r.status === 'accepted')
+                .map(r => r.sender_username === me ? r.receiver_username : r.sender_username)
+              )];
+
+              reply({
+                type: 'social_data',
+                friends,
+                incoming: active.filter(r => r.receiver_username === me && r.status === 'pending'),
+                outgoing: active.filter(r => r.sender_username === me && r.status === 'pending'),
+                notifications: notices.data || [],
+                messageRequests: messageRequests.data || []
+              });
+              return;
+            }
+
+            if (data.type === 'send_friend_request') {
+              const target = String(data.username || '').trim().toLowerCase();
+
+              if (!/^[a-z0-9_]{2,24}$/.test(target) || target === me) {
+                reply({ type: 'friend_request_result', ok: false, message: 'Invalid username.' });
+                return;
+              }
+
+              const { data: account, error: accountError } = await supabase
+                .from('user').select('username').eq('username', target).maybeSingle();
+
+              console.log('FRIEND ACCOUNT LOOKUP:', target, 'found:', !!account, 'error:', accountError?.message || 'none');
+              if (accountError || !account) {
+                reply({ type: 'friend_request_result', ok: false, message: 'User not found.' });
+                return;
+              }
+
+              const [sent, received] = await Promise.all([
+                supabase.from('friend_requests').select('*')
+                  .eq('sender_username', me).eq('receiver_username', target),
+                supabase.from('friend_requests').select('*')
+                  .eq('sender_username', target).eq('receiver_username', me)
+              ]);
+
+              if (sent.error || received.error) throw sent.error || received.error;
+
+              const all = [...(sent.data || []), ...(received.data || [])];
+              const active = all.filter(r =>
+                !r.expires_at || new Date(r.expires_at).getTime() > Date.now()
+              );
+
+              if (active.some(r => r.status === 'accepted')) {
+                reply({ type: 'friend_request_result', ok: false, message: 'You are already friends.' });
+                return;
+              }
+
+              if (active.some(r => r.status === 'pending')) {
+                reply({
+                  type: 'friend_request_result',
+                  ok: false,
+                  message: active.some(r => r.sender_username === target)
+                    ? 'This person has already sent you a request.'
+                    : 'Request already sent.'
+                });
+                return;
+              }
+
+              const { count, error: countError } = await supabase
+                .from('friend_requests').select('id', { count: 'exact', head: true })
+                .eq('sender_username', me).eq('status', 'pending')
+                .gt('expires_at', new Date().toISOString());
+
+              if (countError) throw countError;
+              if ((count || 0) >= 20) {
+                reply({ type: 'friend_request_result', ok: false, message: 'You can have up to 20 pending requests.' });
+                return;
+              }
+
+              const { data: request, error: insertError } = await supabase
+                .from('friend_requests')
+                .insert({ sender_username: me, receiver_username: target })
+                .select().single();
+
+              console.log('FRIEND REQUEST INSERT:', request?.id || 'no ID', 'error:', insertError?.message || 'none');
+              if (insertError) throw insertError;
+
+              const { error: noticeError } = await supabase.from('notifications').insert({
+                username: target,
+                actor_username: me,
+                type: 'friend_request',
+                title: 'New friend request',
+                body: '@' + me + ' sent you a friend request.',
+                related_id: request.id
+              });
+
+              if (noticeError) console.error('Friend notification failed:', noticeError.message);
+
+              reply({ type: 'friend_request_result', ok: true, username: target });
+
+              const recipient = bappUsers.get(target);
+              if (recipient && recipient.readyState === WebSocket.OPEN) {
+                recipient.send(JSON.stringify({
+                  type: 'notification_new',
+                  notification: {
+                    username: target,
+                    actor_username: me,
+                    type: 'friend_request',
+                    title: 'New friend request',
+                    body: '@' + me + ' sent you a friend request.',
+                    related_id: request.id,
+                    is_read: false
+                  }
+                }));
+                recipient.send(JSON.stringify({ type: 'social_refresh' }));
+              }
+              return;
+            }
+
+            if (data.type === 'respond_friend_request') {
+              const requestId = String(data.requestId || '');
+              const decision = data.action === 'accept' ? 'accepted'
+                : data.action === 'decline' ? 'declined' : '';
+
+              if (!requestId || !decision) {
+                reply({ type: 'friend_request_response', ok: false, message: 'Invalid request.' });
+                return;
+              }
+
+              const { data: request, error: updateError } = await supabase
+                .from('friend_requests')
+                .update({ status: decision, updated_at: new Date().toISOString() })
+                .eq('id', requestId)
+                .eq('receiver_username', me)
+                .eq('status', 'pending')
+                .select().maybeSingle();
+
+              if (updateError) throw updateError;
+
+              if (!request) {
+                reply({ type: 'friend_request_response', ok: false, message: 'Request not found or already handled.' });
+                return;
+              }
+
+              const title = decision === 'accepted' ? 'Friend request accepted' : 'Friend request declined';
+              const body = decision === 'accepted'
+                ? '@' + me + ' accepted your friend request.'
+                : '@' + me + ' declined your friend request.';
+
+              const { error: noticeError } = await supabase.from('notifications').insert({
+                username: request.sender_username,
+                actor_username: me,
+                type: decision === 'accepted' ? 'friend_request_accepted' : 'friend_request_declined',
+                title,
+                body,
+                related_id: request.id
+              });
+
+              if (noticeError) throw noticeError;
+
+              reply({ type: 'friend_request_response', ok: true, action: decision });
+
+              const sender = bappUsers.get(request.sender_username);
+              if (sender && sender.readyState === WebSocket.OPEN) {
+                sender.send(JSON.stringify({ type: 'notification_new', notification: {
+                  actor_username: me,
+                  type: decision === 'accepted' ? 'friend_request_accepted' : 'friend_request_declined',
+                  title,
+                  body,
+                  related_id: request.id,
+                  is_read: false
+                }}));
+                sender.send(JSON.stringify({ type: 'social_refresh' }));
+              }
+
+              reply({ type: 'social_refresh' });
+              return;
+            }
+
+            if (data.type === 'accept_message_request' || data.type === 'delete_message_request') {
+              const requestId = String(data.requestId || '');
+              const decision = data.type === 'accept_message_request' ? 'accepted' : 'deleted';
+
+              if (!requestId) {
+                reply({ type: 'message_request_action_result', ok: false, message: 'Invalid request.' });
+                return;
+              }
+
+              const { data: request, error: updateError } = await supabase
+                .from('message_requests')
+                .update({ status: decision, updated_at: new Date().toISOString() })
+                .eq('id', requestId)
+                .eq('receiver_username', me)
+                .eq('status', 'pending')
+                .select()
+                .maybeSingle();
+
+              if (updateError) throw updateError;
+              if (!request) {
+                reply({ type: 'message_request_action_result', ok: false, message: 'Request not found or already handled.' });
+                return;
+              }
+
+              const accepted = decision === 'accepted';
+              const title = accepted ? 'Message request accepted' : 'Message request deleted';
+              const body = accepted
+                ? '@' + me + ' accepted your message request.'
+                : '@' + me + ' deleted your message request.';
+
+              const { error: noticeError } = await supabase.from('notifications').insert({
+                username: request.sender_username,
+                actor_username: me,
+                type: accepted ? 'message_request_accepted' : 'message_request_deleted',
+                title,
+                body,
+                related_id: request.id
+              });
+              if (noticeError) throw noticeError;
+
+              if (accepted) {
+                ws.send(JSON.stringify({
+                  type: 'new_message',
+                  from: request.sender_username,
+                  text: request.message_text || '',
+                  isImage: request.is_image || false,
+                  isVoice: request.is_voice || false,
+                  isVideo: request.is_video || false,
+                  msgId: request.msg_id || undefined,
+                  replyData: request.reply_data || null,
+                  isWhisper: request.is_whisper || false,
+                  bubbleColor: request.bubble_color || null
+                }));
+              }
+
+              reply({ type: 'message_request_action_result', ok: true, action: decision, requestId });
+
+              const sender = bappUsers.get(request.sender_username);
+              if (sender && sender.readyState === WebSocket.OPEN) {
+                sender.send(JSON.stringify({
+                  type: 'notification_new',
+                  notification: {
+                    actor_username: me,
+                    type: accepted ? 'message_request_accepted' : 'message_request_deleted',
+                    title,
+                    body,
+                    related_id: request.id,
+                    is_read: false
+                  }
+                }));
+                sender.send(JSON.stringify({
+                  type: accepted ? 'message_request_accepted' : 'message_request_deleted',
+                  username: me,
+                  requestId: request.id,
+                  message: request.message_text || '',
+                  isImage: request.is_image || false,
+                  isVoice: request.is_voice || false,
+                  isVideo: request.is_video || false,
+                  msgId: request.msg_id || null,
+                  replyData: request.reply_data || null,
+                  isWhisper: request.is_whisper || false,
+                  bubbleColor: request.bubble_color || null
+                }));
+                sender.send(JSON.stringify({ type: 'social_refresh' }));
+              }
+
+              reply({ type: 'social_refresh' });
+              return;
+            }
+
+            if (data.type === 'mark_notifications_read') {
+              const { error } = await supabase.from('notifications')
+                .update({ is_read: true })
+                .eq('username', me).eq('is_read', false);
+
+              if (error) throw error;
+              reply({ type: 'notifications_marked_read' });
+              return;
+            }
+          } catch (error) {
+            console.error('BAPP social error:', error.message);
+            reply({ type: 'social_error', message: 'The request could not be completed. Please try again.' });
+          }
+
+          return;
+        }
+        // --- END BAPP FRIENDS AND NOTIFICATIONS ---
 
         if (data.type === 'get_discover_users') {
             const me = String(data.from || '').trim().toLowerCase();
@@ -566,6 +902,118 @@ if (data.type === 'send_message') {
                 });
                 ws.send(JSON.stringify({ type: 'delivered_receipt', to: cleanTo }));
                 return; // Stop here so it doesn't run the single-user logic below
+            }
+
+            // --- MESSAGE REQUEST GATE FOR NON-FRIENDS ---
+            const senderUsername = String(ws.bappUsername || '').trim().toLowerCase();
+
+            if (!senderUsername || !supabase) {
+                ws.send(JSON.stringify({
+                    type: 'message_request_error',
+                    message: 'Message requests are temporarily unavailable.'
+                }));
+                return;
+            }
+
+            try {
+                const { data: friendship, error: friendError } = await supabase
+                    .from('friend_requests')
+                    .select('id')
+                    .eq('status', 'accepted')
+                    .or(`and(sender_username.eq.${senderUsername},receiver_username.eq.${cleanTo}),and(sender_username.eq.${cleanTo},receiver_username.eq.${senderUsername})`)
+                    .limit(1)
+                    .maybeSingle();
+
+                if (friendError) throw friendError;
+
+                const { data: acceptedMessageRequest, error: acceptedRequestError } = await supabase
+                    .from('message_requests')
+                    .select('id')
+                    .eq('status', 'accepted')
+                    .or(`and(sender_username.eq.${senderUsername},receiver_username.eq.${cleanTo}),and(sender_username.eq.${cleanTo},receiver_username.eq.${senderUsername})`)
+                    .limit(1)
+                    .maybeSingle();
+
+                if (acceptedRequestError) throw acceptedRequestError;
+
+                if (!friendship && !acceptedMessageRequest) {
+                    const { data: existingRequest, error: requestError } = await supabase
+                        .from('message_requests')
+                        .select('*')
+                        .eq('sender_username', senderUsername)
+                        .eq('receiver_username', cleanTo)
+                        .maybeSingle();
+
+                    if (requestError) throw requestError;
+
+                    if (existingRequest) {
+                        if (existingRequest.status !== 'accepted') {
+                            ws.send(JSON.stringify({
+                                type: 'message_request_blocked',
+                                to: cleanTo,
+                                message: 'You already sent a message request. Wait for their response.'
+                            }));
+                            return;
+                        }
+                    } else {
+                        const requestId = require('crypto').randomUUID();
+
+                        const { error: insertError } = await supabase
+                            .from('message_requests')
+                            .insert({
+                                id: requestId,
+                                sender_username: senderUsername,
+                                receiver_username: cleanTo,
+                                message_text: text || '',
+                                is_image: isImage || false,
+                                is_voice: isVoice || false,
+                                is_video: isVideo || false,
+                                msg_id: msgId || null,
+                                reply_data: replyData || null,
+                                is_whisper: isWhisper || false,
+                                bubble_color: bubbleColor || null,
+                                status: 'pending'
+                            });
+
+                        if (insertError) throw insertError;
+
+                        const { error: noticeError } = await supabase
+                            .from('notifications')
+                            .insert({
+                                username: cleanTo,
+                                actor_username: senderUsername,
+                                type: 'message_request',
+                                title: 'New message request',
+                                body: '@' + senderUsername + ' sent you a message request.',
+                                related_id: requestId,
+                                is_read: false
+                            });
+
+                        if (noticeError) throw noticeError;
+
+                        ws.send(JSON.stringify({
+                            type: 'message_request_sent',
+                            to: cleanTo,
+                            msgId: msgId || null,
+                            message: 'Message request sent. Wait for them to accept.'
+                        }));
+
+                        const recipient = bappUsers.get(cleanTo);
+                        if (recipient && recipient.readyState === WebSocket.OPEN) {
+                            recipient.send(JSON.stringify({ type: 'notification_new' }));
+                            recipient.send(JSON.stringify({ type: 'social_refresh' }));
+                        }
+
+                        return;
+                    }
+                }
+            } catch (requestGateError) {
+                console.error('BAPP message request error:', requestGateError.message);
+                ws.send(JSON.stringify({
+                    type: 'message_request_error',
+                    message: 'Could not send this message request. Please try again.'
+                }));
+                return;
             }
 
             // --- SINGLE USER MESSAGE ROUTING ---

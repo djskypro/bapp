@@ -2565,6 +2565,50 @@
     cursor: pointer;
   }
 </style>
+
+<style>
+#bapp-ai-orb { cursor:pointer; }
+#bapp-notification-badge {
+  position:absolute; top:-5px; right:-5px; min-width:19px; height:19px;
+  padding:0 5px; border-radius:12px; background:#00e640; color:#07110a;
+  font-size:11px; font-weight:800; display:flex; align-items:center;
+  justify-content:center; border:2px solid #090c0b;
+}
+#bapp-notification-badge[hidden] { display:none; }
+#bapp-notifications-view {
+  position:fixed; inset:0; z-index:10050; overflow-y:auto;
+  padding:22px 16px 110px; background:var(--bg,#090c0b);
+}
+.bapp-notice-header { display:flex; align-items:center; gap:14px; margin-bottom:22px; }
+.bapp-notice-back {
+  width:42px;height:42px;border-radius:15px;border:1px solid var(--glass-border);
+  background:var(--search-bg);color:var(--text-color);font-size:23px;
+}
+.bapp-notice-title { font-size:25px;font-weight:750;color:var(--text-color); }
+.bapp-notice-subtitle { color:var(--text-muted);font-size:13px;margin-top:4px; }
+.bapp-notice-section { color:var(--text-muted);font-size:12px;font-weight:700;
+  letter-spacing:1px;text-transform:uppercase;margin:22px 3px 10px; }
+.bapp-notice-card {
+  display:flex;align-items:center;gap:12px;padding:14px;margin-bottom:10px;
+  border:1px solid var(--glass-border);border-radius:18px;
+  background:var(--search-bg);color:var(--text-color);
+}
+.bapp-notice-avatar {
+  width:43px;height:43px;flex:0 0 43px;border-radius:50%;
+  display:grid;place-items:center;background:#183322;color:#00e640;font-weight:800;
+}
+.bapp-notice-content { flex:1;min-width:0; }
+.bapp-notice-content strong { display:block;font-size:14px; }
+.bapp-notice-content small { display:block;color:var(--text-muted);font-size:12px;margin-top:4px;overflow-wrap:anywhere; }
+.bapp-notice-actions { display:flex;gap:7px;margin-top:10px; }
+.bapp-notice-actions button {
+  border:1px solid var(--glass-border);border-radius:10px;padding:7px 11px;
+  color:var(--text-color);background:transparent;font-size:12px;
+}
+.bapp-notice-actions .accept { background:#00e640;color:#07110a;border:0;font-weight:700; }
+.bapp-notice-empty { text-align:center;padding:35px 15px;color:var(--text-muted); }
+</style>
+
 </head>
 
 
@@ -2707,7 +2751,7 @@
     </div>
     <div class="header-icons">
       <div class="icon-btn" onclick="toggleTheme()">🌗</div>
-      <div class="icon-btn">📷</div>
+      <div class="icon-btn" id="bapp-notification-button" style="position:relative" onclick="openNotifications()" aria-label="Notifications">🔔<span id="bapp-notification-badge" hidden>0</span></div>
     </div>
   </div>
 
@@ -2789,6 +2833,24 @@
   <div id="discover-users-list" class="discover-users-list">
     <div class="discover-empty">Loading people...</div>
   </div>
+</div>
+
+
+<!-- BAPP NOTIFICATIONS VIEW -->
+<div id="bapp-notifications-view" class="view">
+  <div class="bapp-notice-header">
+    <button class="bapp-notice-back" onclick="closeNotifications()" aria-label="Back">←</button>
+    <div>
+      <div class="bapp-notice-title">Notifications</div>
+      <div class="bapp-notice-subtitle">Friend requests and important activity</div>
+    </div>
+  </div>
+  <div class="bapp-notice-section">Friend requests</div>
+  <div id="bapp-incoming-requests"><div class="bapp-notice-empty">Loading requests...</div></div>
+  <div class="bapp-notice-section">Message Requests</div>
+  <div id="bapp-message-requests"><div class="bapp-notice-empty">No message requests</div></div>
+  <div class="bapp-notice-section">Recent activity</div>
+  <div id="bapp-notification-list"><div class="bapp-notice-empty">Loading notifications...</div></div>
 </div>
 
 <!-- CHAT VIEW -->
@@ -3092,6 +3154,9 @@
     <img id="info-avatar" src="" style="width:150px;height:150px;border-radius:50%;object-fit:cover;border:2px solid rgba(255,255,255,.3);box-shadow:0 12px 35px rgba(0,0,0,.45),0 0 18px rgba(255,255,255,.08);margin-bottom:15px;">
     <h2 id="info-name" style="font-size:24px; margin-bottom:5px;">Name</h2>
     <div id="info-username" style="color:var(--text-muted); font-size:16px; margin-bottom:20px;">@username</div>
+    <button id="discover-profile-friend-button" type="button"
+      class="bapp-glass-friend-button" data-bapp-friend-button=""
+      style="width:100%;max-width:320px;margin:0 0 20px;"></button>
     
     <div style="width:100%; background:var(--search-bg); padding:15px; border-radius:12px; margin-bottom:10px;">
       <div style="font-size:12px; color:var(--text-muted); margin-bottom:5px;">Bio</div>
@@ -3602,6 +3667,8 @@
     activeChatId = null;
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.getElementById('main-view').classList.add('active');
+    const discoverOrb = document.getElementById('bapp-ai-orb');
+    if (discoverOrb) discoverOrb.style.display = 'flex';
   }
 
   // This function is called by your back buttons
@@ -4416,7 +4483,35 @@ let pendingFileName = null;
       arrow.className = 'discover-user-arrow';
       arrow.textContent = '›';
 
-      info.append(name, handle, bio);
+      const friendButton = document.createElement('button');
+      friendButton.type = 'button';
+      friendButton.className = 'bapp-glass-friend-button';
+  friendButton.textContent = '＋ Add Friend';
+      friendButton.dataset.bappFriendButton = username;
+      friendButton.addEventListener('click', event => {
+        event.stopPropagation();
+        window.bappRequestFriend(username);
+      });
+
+      const actions = document.createElement('div');
+  actions.className = 'bapp-discover-actions';
+
+  const messageButton = document.createElement('button');
+  messageButton.type = 'button';
+  messageButton.className = 'bapp-glass-message-button';
+  messageButton.textContent = 'Message';
+  messageButton.addEventListener('click', event => {
+    event.stopPropagation();
+    const profiles = JSON.parse(localStorage.getItem('bapp_profiles') || '{}');
+    profiles[username] = profile;
+    localStorage.setItem('bapp_profiles', JSON.stringify(profiles));
+    saveChat(username);
+    loadChatList();
+    openChat(username, profile);
+  });
+
+  actions.append(friendButton, messageButton);
+  info.append(name, handle, bio, actions);
       card.append(avatar, info, arrow);
       card.addEventListener('click', () => openDiscoverProfile(user));
       card.addEventListener('keydown', event => {
@@ -4469,6 +4564,9 @@ let pendingFileName = null;
     document.getElementById('info-location').textContent = p.location || 'Unknown';
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.getElementById('contact-info-view').classList.add('active');
+    if (window.bappUpdateDiscoverProfileButton) {
+      window.bappUpdateDiscoverProfileButton(currentUsername);
+    }
     if (socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'get_profile', username: currentUsername }));
     }
@@ -7876,7 +7974,7 @@ function openStoryCaptionEditor(status) {
       isListening = false;
       const orb = document.getElementById('bapp-ai-orb');
       orb.classList.remove('listening');
-      orb.innerText = '🤖';
+      orb.innerText = '⌕';
     }
 
     // --- BAPP AI BRAIN ---
@@ -10080,7 +10178,379 @@ function openStoryCaptionEditor(status) {
   to { transform:rotate(345deg); }
 }
 </style>
-</body>
+
+<script>
+(function () {
+  let socialData = { incoming: [], outgoing: [], friends: [], notifications: [], messageRequests: [] };
+
+  function sendSocial(type, extra = {}) {
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      showSocialMessage('Connection unavailable. Please try again.');
+      return false;
+    }
+    socket.send(JSON.stringify({ type, ...extra }));
+    return true;
+  }
+
+  window.bappFriendStatus = function(username) {
+    const name = String(username || '').toLowerCase();
+    if (!name) return 'none';
+    if ((socialData.friends || []).some(x => String(x).toLowerCase() === name)) return 'friends';
+    if ((socialData.outgoing || []).some(r => String(r.receiver_username).toLowerCase() === name)) return 'sent';
+    if ((socialData.incoming || []).some(r => String(r.sender_username).toLowerCase() === name)) return 'incoming';
+    return 'none';
+  };
+
+  window.bappRefreshFriendButtons = function() {
+    document.querySelectorAll('[data-bapp-friend-button]').forEach(button => {
+      const username = button.dataset.bappFriendButton;
+      const status = window.bappFriendStatus(username);
+      button.classList.remove('is-friends', 'is-pending');
+
+      if (status === 'friends') {
+        button.textContent = '✓ Friends';
+        button.disabled = true;
+        button.classList.add('is-friends');
+      } else if (status === 'sent') {
+        button.textContent = '✓ Request Sent';
+        button.disabled = true;
+        button.classList.add('is-pending');
+      } else if (status === 'incoming') {
+        button.textContent = 'Respond to Request';
+        button.disabled = false;
+        button.classList.add('is-pending');
+      } else {
+        button.textContent = '＋ Add Friend';
+        button.disabled = false;
+      }
+    });
+  };
+
+  window.bappRequestFriend = function(username) {
+    const status = window.bappFriendStatus(username);
+    if (status === 'incoming') {
+      openNotifications();
+      return;
+    }
+    if (status !== 'none') return;
+
+    const button = [...document.querySelectorAll('[data-bapp-friend-button]')]
+      .find(b => b.dataset.bappFriendButton === username);
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Sending...';
+    }
+    if (!sendSocial('send_friend_request', { username })) {
+      window.bappRefreshFriendButtons();
+    }
+  };
+
+  window.bappUpdateDiscoverProfileButton = function(username) {
+    const button = document.getElementById('discover-profile-friend-button');
+    if (!button) return;
+    const onDiscoverProfile = window.profileReturnView === 'discover-view';
+    button.hidden = !onDiscoverProfile;
+    button.dataset.bappFriendButton = onDiscoverProfile ? String(username || '') : '';
+    button.onclick = function(event) {
+      event.preventDefault();
+      event.stopPropagation();
+      window.bappRequestFriend(this.dataset.bappFriendButton);
+    };
+    window.bappRefreshFriendButtons();
+  };
+
+  function showSocialMessage(message) {
+    const list = document.getElementById('bapp-notification-list');
+    if (list) {
+      const note = document.createElement('div');
+      note.className = 'bapp-notice-empty';
+      note.textContent = message;
+      list.prepend(note);
+    }
+  }
+
+  function updateBadge() {
+    const badge = document.getElementById('bapp-notification-badge');
+    if (!badge) return;
+    const count = (socialData.notifications || []).filter(n => !n.is_read).length;
+    badge.textContent = count > 99 ? '99+' : String(count);
+    badge.hidden = count === 0;
+  }
+
+  function makeNotice(title, body, actor) {
+    const card = document.createElement('div');
+    card.className = 'bapp-notice-card';
+
+    const avatar = document.createElement('div');
+    avatar.className = 'bapp-notice-avatar';
+    avatar.textContent = String(actor || 'B').slice(0, 1).toUpperCase();
+
+    const content = document.createElement('div');
+    content.className = 'bapp-notice-content';
+
+    const heading = document.createElement('strong');
+    heading.textContent = title || 'Notification';
+
+    const detail = document.createElement('small');
+    detail.textContent = body || '';
+
+    content.append(heading, detail);
+    card.append(avatar, content);
+    return card;
+  }
+
+  function renderSocialData() {
+    const requestsBox = document.getElementById('bapp-incoming-requests');
+    const messageRequestsBox = document.getElementById('bapp-message-requests');
+    const noticesBox = document.getElementById('bapp-notification-list');
+    if (!requestsBox || !messageRequestsBox || !noticesBox) return;
+
+    requestsBox.replaceChildren();
+    messageRequestsBox.replaceChildren();
+
+    const messageRequests = socialData.messageRequests || [];
+    if (!messageRequests.length) {
+      const empty = document.createElement('div');
+      empty.className = 'bapp-notice-empty';
+      empty.textContent = 'No message requests.';
+      messageRequestsBox.append(empty);
+    } else {
+      messageRequests.forEach(request => {
+        const card = makeNotice('Message request', '@' + request.sender_username + ' sent you a message.', request.sender_username);
+        const content = card.querySelector('.bapp-notice-content');
+        const preview = document.createElement('div');
+        preview.className = 'bapp-message-request-preview';
+        preview.textContent = request.is_image ? '📷 Photo attachment' :
+          request.is_video ? '🎥 Video attachment' :
+          request.is_voice ? '🎤 Voice message' :
+          String(request.message_text || 'Message attachment');
+        preview.hidden = true;
+
+        const actions = document.createElement('div');
+        actions.className = 'bapp-notice-actions';
+
+        const view = document.createElement('button');
+        view.textContent = 'View';
+        view.addEventListener('click', () => {
+          preview.hidden = !preview.hidden;
+          view.textContent = preview.hidden ? 'View' : 'Hide';
+        });
+
+        const accept = document.createElement('button');
+        accept.className = 'accept';
+        accept.textContent = 'Accept';
+        accept.addEventListener('click', () => {
+          accept.disabled = true;
+          accept.textContent = 'Please wait...';
+          sendSocial('accept_message_request', { requestId: request.id });
+        });
+
+        const remove = document.createElement('button');
+        remove.textContent = 'Delete';
+        remove.addEventListener('click', () => {
+          remove.disabled = true;
+          remove.textContent = 'Please wait...';
+          sendSocial('delete_message_request', { requestId: request.id });
+        });
+
+        actions.append(view, accept, remove);
+        content.append(preview, actions);
+        messageRequestsBox.append(card);
+      });
+    }
+    const incoming = socialData.incoming || [];
+
+    if (!incoming.length) {
+      const empty = document.createElement('div');
+      empty.className = 'bapp-notice-empty';
+      empty.textContent = 'No pending friend requests.';
+      requestsBox.append(empty);
+    } else {
+      incoming.forEach(request => {
+        const card = makeNotice('Friend request', '@' + request.sender_username + ' wants to connect.', request.sender_username);
+        const content = card.querySelector('.bapp-notice-content');
+        const actions = document.createElement('div');
+        actions.className = 'bapp-notice-actions';
+
+        [['Accept', 'accept'], ['Decline', 'decline']].forEach(([label, action]) => {
+          const button = document.createElement('button');
+          button.textContent = label;
+          if (action === 'accept') button.className = 'accept';
+          button.addEventListener('click', () => {
+            button.disabled = true;
+            button.textContent = 'Please wait...';
+            sendSocial('respond_friend_request', { requestId: request.id, action });
+          });
+          actions.append(button);
+        });
+
+        content.append(actions);
+        requestsBox.append(card);
+      });
+    }
+
+    noticesBox.replaceChildren();
+    const notices = (socialData.notifications || [])
+      .filter(n => n.type !== 'friend_request');
+
+    if (!notices.length) {
+      const empty = document.createElement('div');
+      empty.className = 'bapp-notice-empty';
+      empty.textContent = 'No other notifications yet.';
+      noticesBox.append(empty);
+    } else {
+      notices.forEach(n => noticesBox.append(
+        makeNotice(n.title, n.body, n.actor_username)
+      ));
+    }
+
+    updateBadge();
+  }
+
+  window.openNotifications = function () {
+    history.pushState({ view: 'notifications' }, '', '#notifications');
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('bapp-notifications-view').classList.add('active');
+    document.getElementById('bapp-ai-orb').style.display = 'none';
+
+    document.getElementById('bapp-incoming-requests').innerHTML =
+      '<div class="bapp-notice-empty">Loading requests...</div>';
+    document.getElementById('bapp-notification-list').innerHTML =
+      '<div class="bapp-notice-empty">Loading notifications...</div>';
+
+    sendSocial('get_social_data');
+    sendSocial('mark_notifications_read');
+  };
+
+  window.closeNotifications = function () {
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('main-view').classList.add('active');
+    document.getElementById('bapp-ai-orb').style.display = 'flex';
+    if (location.hash === '#notifications') {
+      history.replaceState({ view: 'home' }, '', location.pathname + location.search);
+    }
+  };
+
+  const previousHandler = socket.onmessage;
+  socket.onmessage = function (event) {
+    try {
+      const data = JSON.parse(event.data);
+
+      if (data.type === 'social_data') {
+        socialData = {
+          incoming: data.incoming || [],
+          outgoing: data.outgoing || [],
+          friends: data.friends || [],
+          notifications: data.notifications || [],
+          messageRequests: data.messageRequests || []
+        };
+        renderSocialData();
+        window.bappRefreshFriendButtons();
+      }
+
+      if (data.type === 'notification_new' && data.notification) {
+        socialData.notifications.unshift(data.notification);
+        updateBadge();
+        if (document.getElementById('bapp-notifications-view').classList.contains('active')) {
+          renderSocialData();
+          sendSocial('get_social_data');
+        }
+      }
+
+      if (data.type === 'social_refresh') {
+        sendSocial('get_social_data');
+      }
+
+      if (data.type === 'friend_request_result') {
+        showSocialMessage(data.message || (data.ok ? 'Friend request sent.' : 'Request not sent.'));
+        sendSocial('get_social_data');
+      }
+
+      if (data.type === 'friend_request_response') {
+        if (!data.ok) showSocialMessage(data.message || 'Could not update request.');
+        sendSocial('get_social_data');
+      }
+
+      if (data.type === 'message_request_action_result') {
+        showSocialMessage(data.message || (data.ok
+          ? (data.action === 'accepted' ? 'Message request accepted.' : 'Message request deleted.')
+          : 'Could not update message request.'));
+        if (data.ok) sendSocial('get_social_data');
+      }
+
+      if (data.type === 'message_request_error' || data.type === 'message_request_blocked') {
+        showSocialMessage(data.message || 'Message request could not be sent.');
+      }
+
+      if (data.type === 'social_error') {
+        showSocialMessage(data.message || 'Social features are unavailable.');
+      window.bappRefreshFriendButtons();
+      }
+
+      if (data.type === 'notifications_marked_read') {
+        socialData.notifications = (socialData.notifications || []).map(n => ({ ...n, is_read: true }));
+        updateBadge();
+      }
+      window.bappRefreshFriendButtons();
+    } catch (e) {
+      console.error('BAPP social handler error:', e);
+      showSocialMessage('Friend request error: ' + e.message);
+    }
+
+    if (typeof previousHandler === 'function') {
+      return previousHandler.call(this, event);
+    }
+  };
+
+  window.addEventListener('popstate', function () {
+    const view = document.getElementById('bapp-notifications-view');
+    if (view && view.classList.contains('active')) window.closeNotifications();
+  });
+})();
+</script>
+
+
+<style id="bapp-discover-friend-glass">
+.bapp-discover-actions {
+  display:flex;gap:8px;width:100%;margin-top:10px;
+}
+.bapp-discover-actions > button {
+  flex:1;min-width:0;margin-top:0;padding-left:8px;padding-right:8px;
+}
+.bapp-glass-message-button {
+  display:inline-flex;align-items:center;justify-content:center;
+  min-height:37px;padding:8px;border:1px solid rgba(255,255,255,.17);
+  border-radius:13px;background:rgba(255,255,255,.075);
+  color:#e8f2ec;font-size:12px;font-weight:750;
+  box-shadow:inset 0 1px rgba(255,255,255,.10),0 5px 17px rgba(0,0,0,.16);
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  cursor:pointer;
+}
+.bapp-glass-message-button:active {transform:scale(.97)}
+
+.bapp-glass-friend-button {
+  display:inline-flex;align-items:center;justify-content:center;
+  gap:7px;min-height:37px;padding:8px 15px;margin-top:10px;
+  border:1px solid rgba(112,245,164,.32);border-radius:13px;
+  background:linear-gradient(135deg,rgba(0,230,64,.19),rgba(255,255,255,.055));
+  color:#aaffc2;font-size:12px;font-weight:750;letter-spacing:.15px;
+  box-shadow:inset 0 1px rgba(255,255,255,.13),0 5px 17px rgba(0,0,0,.16);
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  cursor:pointer;transition:background .2s,transform .2s;
+}
+.bapp-glass-friend-button:active {transform:scale(.97)}
+.bapp-glass-friend-button:disabled {opacity:.78;cursor:default}
+.bapp-glass-friend-button.is-friends {
+  color:#d7e9dd;border-color:rgba(255,255,255,.16);
+  background:rgba(255,255,255,.07);
+}
+.bapp-glass-friend-button.is-pending {
+  color:#d4f5df;border-color:rgba(130,220,160,.22);
+  background:rgba(255,255,255,.075);
+}
+#discover-profile-friend-button[hidden] {display:none!important}
+</style>
+\n</body>
 
 
 
