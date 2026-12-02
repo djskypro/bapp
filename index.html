@@ -3287,6 +3287,7 @@
   socket.onopen = () => {
     console.log("✅ Connected to server.");
     socket.send(JSON.stringify({ type: 'register_user', username: myBappId, profile: myProfile, stealthMode: bappStealthMode }));
+    socket.send(JSON.stringify({ type: 'get_statuses' }));
     
     // FLUSH OFFLINE QUEUE
     let queue = JSON.parse(localStorage.getItem('bapp_offline_queue')) || [];
@@ -3333,6 +3334,7 @@
             localStorage.removeItem('bapp_offline_queue');
         }
         socket.send(JSON.stringify({ type: 'register_user', username: myBappId, profile: myProfile, stealthMode: bappStealthMode }));
+        socket.send(JSON.stringify({ type: 'get_statuses' }));
     };
     
     socket.onclose = () => {
@@ -6166,6 +6168,37 @@ let pendingFileName = null;
 <script>
 
   let activeStatuses = [];
+
+let storiesLoaded = false;
+let storiesLoadTimer = null;
+
+function paintStoriesLoader() {
+  const markup = '<div class="bapp-stories-loading"><div class="bapp-stories-spinner"></div><span>Loading fresh Stories...</span></div>';
+  const home = document.querySelector('#bapp-home-stories .bapp-story-row');
+  const feed = document.getElementById('status-feed-container');
+  if (home) home.innerHTML = markup;
+  if (feed) feed.innerHTML = markup;
+}
+
+function showStoriesLoadingState() {
+  clearTimeout(storiesLoadTimer);
+  paintStoriesLoader();
+  storiesLoadTimer = setTimeout(() => {
+    if (storiesLoaded) return;
+    const message = '<div class="bapp-stories-load-error">Stories could not load right now.<button onclick="retryStoriesLoad()">Try again</button></div>';
+    document.querySelectorAll('.bapp-stories-loading').forEach(el => el.outerHTML = message);
+  }, 12000);
+}
+
+function retryStoriesLoad() {
+  showStoriesLoadingState();
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'get_statuses' }));
+  }
+}
+
+showStoriesLoadingState();
+
   let pendingStatusMediaArray = [];
   
   // Viewer State
@@ -6188,6 +6221,7 @@ function openStatusView() {
     history.pushState({ view: 'stories' }, '', '#stories');
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.getElementById('status-view').classList.add('active');
+    if (!storiesLoaded) showStoriesLoadingState();
     if(socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'get_statuses' }));
     }
@@ -6536,7 +6570,7 @@ async function confirmPostStatus() {
   function renderHomeStories() {
     const row = document.querySelector('#bapp-home-stories .bapp-story-row');
     if (!row) return;
-
+    if (!storiesLoaded) { paintStoriesLoader(); return; }
     row.innerHTML = '';
 
     const profiles = JSON.parse(localStorage.getItem('bapp_profiles')) || {};
@@ -7056,7 +7090,9 @@ function openStoryCaptionEditor(status) {
     try {
       const data = JSON.parse(event.data);
       if (data.type === 'statuses_list') {
-        activeStatuses = data.statuses;
+        storiesLoaded = true;
+        clearTimeout(storiesLoadTimer);
+        activeStatuses = Array.isArray(data.statuses) ? data.statuses : [];
         renderStatuses();
       }
       if (data.type === 'new_status') {
@@ -7796,32 +7832,17 @@ function openStoryCaptionEditor(status) {
 
 <script>
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', function() {
-      navigator.serviceWorker.register('/sw.js').then(reg => {
-      reg.update();
-      if (reg.waiting) reg.waiting.postMessage({type: 'SKIP_WAITING'});
-    }).then(function(registration) {
-        console.log('ServiceWorker registered with scope: ', registration.scope);
-        
-        // If there is an update, reload the page automatically
-        registration.onupdatefound = function() {
-          const installingWorker = registration.installing;
-          installingWorker.onstatechange = function() {
-            if (installingWorker.state === 'installed') {
-              if (navigator.serviceWorker.controller) {
-                console.log('New update found! Reloading to apply...');
-                window.location.reload();
-              }
-            }
-          };
-        };
-      }, function(err) {
-        console.log('ServiceWorker registration failed: ', err);
-      });
+    window.addEventListener('load', async function() {
+      try {
+        const registration = await navigator.serviceWorker.register('/sw.js');
+        registration.update();
+        console.log('BAPP service worker ready:', registration.scope);
+      } catch (err) {
+        console.log('ServiceWorker registration failed:', err);
+      }
     });
   }
 
-  
   // --- BREATHING BACKGROUND (Canvas) ---
   const canvas = document.getElementById('bg-canvas');
   const ctx = canvas.getContext('2d');
@@ -9727,19 +9748,6 @@ function openStoryCaptionEditor(status) {
 </script>
 
 <script>
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.getRegistrations().then(function(registrations) {
-      for (let registration of registrations) {
-        registration.unregister();
-      }
-      if (caches) {
-        caches.keys().then(function(names) {
-          for (let name of names) caches.delete(name);
-        });
-      }
-    });
-  }
-
   // --- GLOBAL VIDEO OBSERVER (RESTORED) ---
   const forceVideos = () => {
       document.querySelectorAll('#chat-messages img').forEach(img => {
@@ -10550,6 +10558,16 @@ function openStoryCaptionEditor(status) {
 }
 #discover-profile-friend-button[hidden] {display:none!important}
 </style>
+
+<style id="bapp-stories-loader-style">
+.bapp-stories-loading{min-height:66px;width:100%;display:flex;align-items:center;justify-content:center;gap:11px;color:#a8b8af;font-size:12px}
+.bapp-stories-spinner{width:23px;height:23px;border:2px solid rgba(0,230,64,.16);border-top-color:#00e640;border-right-color:#00e640;border-radius:50%;animation:bappStoriesSpin .8s linear infinite;box-shadow:0 0 13px rgba(0,230,64,.16)}
+@keyframes bappStoriesSpin{to{transform:rotate(360deg)}}
+.bapp-stories-load-error{width:100%;min-height:66px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#a8b8af;font-size:12px}
+.bapp-stories-load-error button{border:1px solid rgba(0,230,64,.35);background:rgba(0,230,64,.09);color:#00e640;border-radius:20px;padding:6px 15px}
+#status-feed-container .bapp-stories-loading,#status-feed-container .bapp-stories-load-error{min-height:150px}
+</style>
+
 </body>
 
 
