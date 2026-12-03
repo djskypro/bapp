@@ -1,3 +1,4 @@
+require("dotenv").config();
 const express = require('express');
 const multer = require('multer');
 const http = require('http');
@@ -6,6 +7,10 @@ const path = require('path');
 const fs = require('fs');
 const { createClient } = require('@supabase/supabase-js');
 const supabase = (process.env.SUPABASE_URL && process.env.SUPABASE_KEY) ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY) : null;
+const authClient = (process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY)
+    ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY)
+    : null;
+
 
 
 function saveImageToFile(text, isImage) {
@@ -53,6 +58,256 @@ const USERS_FILE = path.join(__dirname, 'users.json');
 
 if (!fs.existsSync(DB_FILE)) fs.writeFileSync(DB_FILE, JSON.stringify({}));
 if (!fs.existsSync(USERS_FILE)) fs.writeFileSync(USERS_FILE, JSON.stringify({}));
+
+
+app.use(express.json({ limit: '1mb' }));
+
+app.post('/api/auth/signup', async (req, res) => {
+    try {
+        if (!authClient) return res.status(503).json({ error: 'Authentication is not configured.' });
+
+        const email = String(req.body.email || '').trim().toLowerCase();
+        const password = String(req.body.password || '');
+
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+            return res.status(400).json({ error: 'Enter a valid email address.' });
+
+        if (password.length < 8)
+            return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+
+        const { error } = await authClient.auth.signUp({ email, password });
+
+        if (error) return res.status(400).json({ error: error.message });
+
+        res.json({ ok: true, needsEmailVerification: true });
+    } catch (error) {
+        console.error('Signup API error:', error.message);
+        res.status(500).json({ error: 'Could not start signup.' });
+    }
+});
+
+app.post('/api/auth/verify-email', async (req, res) => {
+    try {
+        if (!authClient) return res.status(503).json({ error: 'Authentication is not configured.' });
+
+        const email = String(req.body.email || '').trim().toLowerCase();
+        const token = String(req.body.code || '').trim();
+
+        if (!email || !/^\d{6}$/.test(token))
+            return res.status(400).json({ error: 'Enter your email and 6-digit code.' });
+
+        const { data, error } = await authClient.auth.verifyOtp({
+            email,
+            token,
+            type: 'signup'
+        });
+
+        if (error) return res.status(400).json({ error: error.message });
+        if (!data.session) return res.status(400).json({ error: 'Verification did not create a session.' });
+
+        res.json({
+            ok: true,
+            accessToken: data.session.access_token,
+            refreshToken: data.session.refresh_token,
+            userId: data.user.id
+        });
+    } catch (error) {
+        console.error('Email verification API error:', error.message);
+        res.status(500).json({ error: 'Could not verify email.' });
+    }
+});
+
+
+app.post('/api/auth/username', async (req, res) => {
+    let userId = null;
+    let username = '';
+
+    try {
+        if (!supabase || !authClient)
+            return res.status(503).json({ error: 'Authentication is not configured.' });
+
+        const header = req.headers.authorization || '';
+        const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+
+        if (!token) return res.status(401).json({ error: 'Please verify your email first.' });
+
+        const { data: authData, error: authError } = await supabase.auth.getUser(token);
+
+        if (authError || !authData.user || !authData.user.email_confirmed_at)
+            return res.status(401).json({ error: 'Email verification is required.' });
+
+        userId = authData.user.id;
+        username = String(req.body.username || '').trim().toLowerCase();
+
+        if (!/^[a-z0-9_]{2,24}$/.test(username))
+            return res.status(400).json({ error: 'Username must be 2–24 characters: letters, numbers or underscores.' });
+
+        const { data: existing } = await supabase
+            .from('bapp_usernames')
+            .select('username')
+            .eq('username', username)
+            .maybeSingle();
+
+        if (existing)
+            return res.status(409).json({ error: 'That username is already taken.' });
+
+        const profile = req.body.profile && typeof req.body.profile === 'object'
+            ? req.body.profile : {};
+
+        const { error: mapError } = await supabase
+            .from('bapp_usernames')
+            .insert({ username, user_id: userId });
+
+        if (mapError)
+            return res.status(409).json({ error: 'That username is unavailable.' });
+
+        const safeProfile = { ...profile, name: String(profile.name || username) };
+
+        const { error: profileError } = await supabase
+            .from('user')
+            .upsert({ username, profile: safeProfile }, { onConflict: 'username' });
+
+        if (profileError) {
+            await supabase.from('bapp_usernames').delete()
+                .eq('username', username).eq('user_id', userId);
+            console.error('Username profile save error:', profileError.message);
+            return res.status(500).json({ error: 'Could not save your BAPP profile.' });
+        }
+
+        res.json({ ok: true, username });
+    } catch (error) {
+        console.error('Username registration error:', error.message);
+        res.status(500).json({ error: 'Could not create your username.' });
+    }
+});
+
+
+app.post('/api/auth/login', async (req, res) => {
+    try {
+        if (!authClient || !supabase)
+            return res.status(503).json({ error: 'Authentication is not configured.' });
+
+        const identifier = String(req.body.identifier || '').trim().toLowerCase();
+        const password = String(req.body.password || '');
+
+        if (!identifier || !password)
+            return res.status(400).json({ error: 'Enter your email or username and password.' });
+
+        let email = identifier;
+
+        if (!identifier.includes('@')) {
+            if (!/^[a-z0-9_]{2,24}$/.test(identifier))
+                return res.status(400).json({ error: 'Invalid username or password.' });
+
+            const { data: mapping, error: mapError } = await supabase
+                .from('bapp_usernames')
+                .select('user_id')
+                .eq('username', identifier)
+                .maybeSingle();
+
+            if (mapError || !mapping)
+                return res.status(401).json({ error: 'Invalid username or password.' });
+
+            const { data: account, error: accountError } =
+                await supabase.auth.admin.getUserById(mapping.user_id);
+
+            if (accountError || !account.user || !account.user.email)
+                return res.status(401).json({ error: 'Invalid username or password.' });
+
+            email = account.user.email;
+        }
+
+        const { data, error } = await authClient.auth.signInWithPassword({
+            email,
+            password
+        });
+
+        if (error || !data.session)
+            return res.status(401).json({ error: 'Invalid login details, or email not verified.' });
+
+        const { data: mapping, error: mapError } = await supabase
+            .from('bapp_usernames')
+            .select('username')
+            .eq('user_id', data.user.id)
+            .maybeSingle();
+
+        if (mapError || !mapping)
+            return res.status(403).json({ error: 'This account has no BAPP username yet.' });
+
+        res.json({
+            ok: true,
+            username: mapping.username,
+            accessToken: data.session.access_token,
+            refreshToken: data.session.refresh_token
+        });
+    } catch (error) {
+        console.error('Login API error:', error.message);
+        res.status(500).json({ error: 'Could not log in.' });
+    }
+});
+
+
+app.post('/api/auth/forgot-password', async (req, res) => {
+    try {
+        if (!authClient)
+            return res.status(503).json({ error: 'Authentication is not configured.' });
+
+        const email = String(req.body.email || '').trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+            return res.status(400).json({ error: 'Enter a valid email address.' });
+
+        const { error } = await authClient.auth.resetPasswordForEmail(email);
+        if (error) return res.status(400).json({ error: error.message });
+
+        res.json({ ok: true, message: 'If the account exists, a recovery code has been sent.' });
+    } catch (error) {
+        console.error('Recovery request error:', error.message);
+        res.status(500).json({ error: 'Could not request password recovery.' });
+    }
+});
+
+app.post('/api/auth/reset-password', async (req, res) => {
+    try {
+        if (!authClient)
+            return res.status(503).json({ error: 'Authentication is not configured.' });
+
+        const email = String(req.body.email || '').trim().toLowerCase();
+        const code = String(req.body.code || '').trim();
+        const password = String(req.body.password || '');
+
+        if (!/^\d{6}$/.test(code))
+            return res.status(400).json({ error: 'Enter the 6-digit recovery code.' });
+
+        if (password.length < 8)
+            return res.status(400).json({ error: 'New password must be at least 8 characters.' });
+
+        const { data, error } = await authClient.auth.verifyOtp({
+            email, token: code, type: 'recovery'
+        });
+
+        if (error || !data.session)
+            return res.status(400).json({ error: 'Invalid or expired recovery code.' });
+
+        const userClient = createClient(
+            process.env.SUPABASE_URL,
+            process.env.SUPABASE_ANON_KEY,
+            {
+                global: { headers: { Authorization: 'Bearer ' + data.session.access_token } },
+                auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+            }
+        );
+
+        const { error: updateError } = await userClient.auth.updateUser({ password });
+
+        if (updateError)
+            return res.status(400).json({ error: updateError.message });
+
+        res.json({ ok: true, message: 'Password updated. You can now log in.' });
+    } catch (error) {
+        console.error('Password reset error:', error.message);
+        res.status(500).json({ error: 'Could not reset password.' });
+    }
+});
 
 app.use('/media', express.static(path.join(__dirname, 'media')));
 
@@ -130,6 +385,61 @@ function releaseStealthReceiptsForRecipient(recipient) {
 wss.on('connection', (ws) => {
     ws.on('message', async (message) => {
         const data = JSON.parse(message);
+        if (!ws.authenticated) {
+            if (data.type !== 'authenticate' || typeof data.token !== 'string') {
+                ws.send(JSON.stringify({
+                    type: 'auth_error',
+                    message: 'Authentication required.'
+                }));
+                return;
+            }
+
+            if (!supabase) {
+                ws.send(JSON.stringify({
+                    type: 'auth_error',
+                    message: 'Authentication is unavailable.'
+                }));
+                return;
+            }
+
+            const { data: authData, error: authError } =
+                await supabase.auth.getUser(data.token);
+
+            if (authError || !authData.user) {
+                ws.send(JSON.stringify({
+                    type: 'auth_error',
+                    message: 'Invalid or expired session.'
+                }));
+                return;
+            }
+
+            const { data: mapping, error: mappingError } = await supabase
+                .from('bapp_usernames')
+                .select('username')
+                .eq('user_id', authData.user.id)
+                .maybeSingle();
+
+            if (mappingError || !mapping) {
+                ws.send(JSON.stringify({
+                    type: 'auth_error',
+                    message: 'BAPP username not found.'
+                }));
+                return;
+            }
+
+            ws.authenticated = true;
+            ws.authUserId = authData.user.id;
+            ws.bappUsername = mapping.username;
+
+            ws.send(JSON.stringify({
+                type: 'auth_success',
+                username: mapping.username
+            }));
+            return;
+        }
+
+        if (data.type === 'authenticate') return;
+
         if (data.type === 'send_friend_request') {
             console.log('FRIEND REQUEST RECEIVED:', ws.bappUsername, '->', data.username);
         }
@@ -217,7 +527,7 @@ wss.on('connection', (ws) => {
             let statuses = JSON.parse(fs.readFileSync(STATUSES_FILE));
             const newStatus = {
                 id: Date.now().toString(),
-                username: data.username,
+                username: ws.bappUsername,
                 text: data.text,
                 media: data.media,
                 views: [],
@@ -267,7 +577,7 @@ wss.on('connection', (ws) => {
         }
 
         if (data.type === 'register_user') {
-            const uname = String(data.username || '').trim().toLowerCase();
+            const uname = String(ws.bappUsername || '').trim().toLowerCase();
             const prof = data.profile || { name: uname };
             if (uname) {
         const previousSocket = bappUsers.get(uname);
@@ -647,7 +957,7 @@ wss.on('connection', (ws) => {
         // --- END BAPP FRIENDS AND NOTIFICATIONS ---
 
         if (data.type === 'get_discover_users') {
-            const me = String(data.from || '').trim().toLowerCase();
+            const me = String(ws.bappUsername || '').trim().toLowerCase();
             const sendResults = (users) => {
                 const matches = Object.keys(users || {})
                     .filter(username => {
@@ -692,7 +1002,7 @@ wss.on('connection', (ws) => {
 
         if (data.type === 'search_user') {
             const query = String(data.query || '').trim().toLowerCase();
-            const me = String(data.from || '').trim().toLowerCase();
+            const me = String(ws.bappUsername || '').trim().toLowerCase();
             if (!query) {
                 ws.send(JSON.stringify({ type: 'search_result', matches: [] }));
                 return;
@@ -757,12 +1067,12 @@ wss.on('connection', (ws) => {
 
         if (data.type === 'recording') {
             if (bappUsers.has(data.to)) {
-                bappUsers.get(data.to).send(JSON.stringify({ type: 'recording', from: data.from, isRecording: data.isRecording }));
+                bappUsers.get(data.to).send(JSON.stringify({ type: 'recording', from: ws.bappUsername, isRecording: data.isRecording }));
             }
         }
 
         if (data.type === 'typing') {
-            const sender = String(data.from || '').trim().toLowerCase();
+            const sender = String(ws.bappUsername || '').trim().toLowerCase();
             const recipient = String(data.to || '').trim().toLowerCase();
             if (!stealthUsers.has(sender) && bappUsers.has(recipient)) {
                 bappUsers.get(recipient).send(JSON.stringify({ type: 'typing', from: sender, isTyping: data.isTyping }));
@@ -801,7 +1111,8 @@ wss.on('connection', (ws) => {
 
         
         if (data.type === 'create_group') {
-            const { groupId, groupName, members, creator } = data;
+            const { groupId, groupName, members } = data;
+            const creator = ws.bappUsername;
             members.forEach(member => {
                 if (member !== creator) {
                     const targetWs = bappUsers.get(member);
@@ -862,7 +1173,8 @@ wss.on('connection', (ws) => {
 }
 
 if (data.type === 'send_message') {
-            const { to, from, text, isImage, isVoice, msgId, replyData, isWhisper, isVideo, bubbleColor, isGroup, groupMembers } = data;
+            const { to, text, isImage, isVoice, msgId, replyData, isWhisper, isVideo, bubbleColor, isGroup, groupMembers } = data;
+            const from = ws.bappUsername;
             const cleanTo = to ? to.trim().toLowerCase() : null;
             if (!cleanTo) return;
             

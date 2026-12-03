@@ -2609,6 +2609,58 @@
 .bapp-notice-empty { text-align:center;padding:35px 15px;color:var(--text-muted); }
 </style>
 
+
+<style id="bapp-auth-styles">
+#bapp-auth-screen {
+  position:fixed;inset:0;z-index:99999;display:none;
+  align-items:center;justify-content:center;padding:24px 18px;
+  background:radial-gradient(ellipse at 50% 0%,#12301f 0%,#090c0b 48%,#060807 100%);
+  color:#f2f7f3;font-family:inherit;overflow-y:auto;
+}
+#bapp-auth-screen.visible { display:flex; }
+.bapp-auth-card {
+  width:100%;max-width:410px;padding:30px 23px;
+  border:1px solid rgba(255,255,255,.12);border-radius:27px;
+  background:linear-gradient(145deg,rgba(28,38,32,.88),rgba(12,17,14,.94));
+  box-shadow:0 25px 80px rgba(0,0,0,.48),inset 0 1px rgba(255,255,255,.07);
+  backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);
+}
+.bapp-auth-logo {
+  width:58px;height:58px;border-radius:19px;margin:0 auto 17px;
+  display:grid;place-items:center;background:linear-gradient(145deg,#16db4a,#087d2a);
+  color:#041008;font-size:29px;font-weight:900;
+  box-shadow:0 8px 28px rgba(0,230,64,.2);
+}
+.bapp-auth-heading{text-align:center;font-size:27px;font-weight:800;letter-spacing:-.8px;margin:0}
+.bapp-auth-subtitle{text-align:center;color:#9ba99f;font-size:13px;margin:9px 0 25px}
+.bapp-auth-tabs{display:flex;padding:4px;border-radius:13px;background:#090e0b;margin-bottom:22px}
+.bapp-auth-tabs button {
+  flex:1;border:0;border-radius:10px;padding:11px 8px;background:transparent;
+  color:#89958d;font-weight:700;font-size:13px;
+}
+.bapp-auth-tabs button.active{background:#1a2a20;color:#21e653}
+.bapp-auth-field{display:block;margin-bottom:15px}
+.bapp-auth-field span{display:block;font-size:12px;color:#b8c4bc;margin:0 0 8px 2px}
+.bapp-auth-field input {
+  width:100%;box-sizing:border-box;padding:14px 15px;border-radius:13px;
+  border:1px solid rgba(255,255,255,.12);outline:none;
+  background:rgba(3,8,5,.58);color:#f4f8f5;font-size:15px;
+}
+.bapp-auth-field input:focus{border-color:#16db4a;box-shadow:0 0 0 3px rgba(22,219,74,.1)}
+.bapp-auth-submit {
+  width:100%;border:0;border-radius:13px;padding:15px;margin-top:5px;
+  background:linear-gradient(100deg,#16db4a,#00b936);color:#041008;
+  font-size:15px;font-weight:800;
+}
+.bapp-auth-links{display:flex;justify-content:space-between;gap:12px;margin-top:17px}
+.bapp-auth-links button{border:0;background:none;color:#8fe9a7;font-size:12px;padding:5px 0}
+.bapp-auth-message{min-height:18px;text-align:center;color:#aebbb2;font-size:12px;margin-top:14px}
+.bapp-auth-message.error{color:#ff8585}
+.bapp-auth-message.success{color:#65ed91}
+.bapp-auth-hidden{display:none!important}
+@media(max-height:650px){.bapp-auth-card{padding:22px 20px}.bapp-auth-logo{width:46px;height:46px;margin-bottom:12px}}
+</style>
+
 </head>
 
 
@@ -2736,6 +2788,85 @@
 
 <canvas id="bg-canvas"></canvas>
 <div id="magic-ball"></div>
+
+
+<div id="bapp-auth-screen" class="visible">
+  <div class="bapp-auth-card">
+    <div class="bapp-auth-logo">B</div>
+    <h1 class="bapp-auth-heading">Welcome to BAPP</h1>
+    <p class="bapp-auth-subtitle">Chat • Connect • Share</p>
+
+    <div class="bapp-auth-tabs" id="bapp-auth-tabs">
+      <button type="button" class="active" onclick="bappShowAuthForm('login')">Login</button>
+      <button type="button" onclick="bappShowAuthForm('signup')">Create account</button>
+    </div>
+
+    <div id="bapp-auth-login">
+      <label class="bapp-auth-field">
+        <span>Email or username</span>
+        <input id="bapp-login-identity" type="text" autocomplete="username" placeholder="Enter email or username">
+      </label>
+      <label class="bapp-auth-field">
+        <span>Password</span>
+        <input id="bapp-login-password" type="password" autocomplete="current-password" placeholder="Enter password">
+      </label>
+      <button type="button" class="bapp-auth-submit" onclick="bappLogin()">Login securely</button>
+      <div class="bapp-auth-links">
+        <button type="button" onclick="bappShowAuthForm('forgot')">Forgot password?</button>
+      </div>
+    </div>
+
+    <div id="bapp-auth-signup" class="bapp-auth-hidden">
+      <label class="bapp-auth-field">
+        <span>Email address</span>
+        <input id="bapp-signup-email" type="email" autocomplete="email" placeholder="you@example.com">
+      </label>
+      <label class="bapp-auth-field">
+        <span>Password (at least 8 characters)</span>
+        <input id="bapp-signup-password" type="password" autocomplete="new-password" placeholder="Create a password">
+      </label>
+      <button type="button" class="bapp-auth-submit" onclick="bappSignup()">Create account</button>
+    </div>
+
+    <div id="bapp-auth-verify" class="bapp-auth-hidden">
+      <label class="bapp-auth-field">
+        <span>6-digit email verification code</span>
+        <input id="bapp-verify-code" type="text" inputmode="numeric" maxlength="6" placeholder="000000">
+      </label>
+      <button type="button" class="bapp-auth-submit" onclick="bappVerifyEmail()">Verify email</button>
+    </div>
+
+    <div id="bapp-auth-username" class="bapp-auth-hidden">
+      <label class="bapp-auth-field">
+        <span>Choose your BAPP username</span>
+        <input id="bapp-new-username" type="text" maxlength="24" autocomplete="username" placeholder="Choose a username">
+      </label>
+      <button type="button" class="bapp-auth-submit" onclick="bappSaveUsername()">Continue</button>
+    </div>
+
+    <div id="bapp-auth-forgot" class="bapp-auth-hidden">
+      <label class="bapp-auth-field">
+        <span>Email address</span>
+        <input id="bapp-forgot-email" type="email" autocomplete="email" placeholder="Your account email">
+      </label>
+      <button type="button" class="bapp-auth-submit" onclick="bappForgotPassword()">Send recovery code</button>
+    </div>
+
+    <div id="bapp-auth-reset" class="bapp-auth-hidden">
+      <label class="bapp-auth-field">
+        <span>6-digit recovery code</span>
+        <input id="bapp-reset-code" type="text" inputmode="numeric" maxlength="6" placeholder="000000">
+      </label>
+      <label class="bapp-auth-field">
+        <span>New password</span>
+        <input id="bapp-reset-password" type="password" autocomplete="new-password" placeholder="At least 8 characters">
+      </label>
+      <button type="button" class="bapp-auth-submit" onclick="bappResetPassword()">Reset password</button>
+    </div>
+
+    <div id="bapp-auth-message" class="bapp-auth-message" aria-live="polite"></div>
+  </div>
+</div>
 
 <!-- MAIN VIEW -->
 <div id="main-view" class="view active">
@@ -3231,19 +3362,172 @@
   window.enableAnimations = localStorage.getItem('bapp_animations') !== 'false';
   if (!window.enableAnimations) document.body.classList.add('no-animations');
 
-  let myBappId = localStorage.getItem('bapp_username');
-  while (!myBappId || myBappId.trim() === "" || myBappId === "null") {
-      myBappId = prompt("Choose a username:");
-      if (myBappId) myBappId = myBappId.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+  
+let bappPendingEmail = localStorage.getItem('bapp_pending_email') || '';
+
+function bappAuthMessage(message, type = '') {
+  const box = document.getElementById('bapp-auth-message');
+  if (!box) return;
+  box.textContent = message;
+  box.className = 'bapp-auth-message ' + type;
+}
+
+function bappShowAuthForm(name) {
+  ['login','signup','verify','username','forgot','reset'].forEach(id => {
+    const el = document.getElementById('bapp-auth-' + id);
+    if (el) el.classList.toggle('bapp-auth-hidden', id !== name);
+  });
+  const tabs = document.getElementById('bapp-auth-tabs');
+  if (tabs) tabs.style.display = ['login','signup'].includes(name) ? 'flex' : 'none';
+  document.querySelectorAll('#bapp-auth-tabs button').forEach((button, index) => {
+    button.classList.toggle('active', (index === 0 && name === 'login') || (index === 1 && name === 'signup'));
+  });
+  bappAuthMessage('');
+}
+
+async function bappAuthRequest(path, body, token) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const response = await fetch(path, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Something went wrong. Please try again.');
+  return result;
+}
+
+function bappFinishAuth(username, session) {
+  localStorage.removeItem('bapp_pending_email');
+  localStorage.removeItem('bapp_auth_step');
+  localStorage.removeItem('bapp_signup_access_token');
+  localStorage.removeItem('bapp_signup_refresh_token');
+  bappPendingEmail = '';
+  localStorage.setItem('bapp_username', username);
+  if (session.accessToken) localStorage.setItem('bapp_access_token', session.accessToken);
+  if (session.refreshToken) localStorage.setItem('bapp_refresh_token', session.refreshToken);
+
+  myBappId = username;
+  myProfile = JSON.parse(localStorage.getItem('bapp_profile') || 'null') || {
+    name: username, bio: '', phone: '', location: 'Unknown',
+    autoLocation: false, bubbleColor: '#005c4b',
+    avatar: 'https://ui-avatars.com/api/?name=' + encodeURIComponent(username.charAt(0)) + '&background=random'
+  };
+  myProfile.name = myProfile.name || username;
+  localStorage.setItem('bapp_profile', JSON.stringify(myProfile));
+
+  document.getElementById('my-id').innerText = 'Your ID: @' + username;
+  document.getElementById('bapp-auth-screen').classList.add('visible');
+  document.getElementById('main-view').style.display = 'none';
+
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({
+      type: 'authenticate',
+      token: localStorage.getItem('bapp_access_token')
+    }));
   }
-  localStorage.setItem('bapp_username', myBappId);
-  if (!myBappId) {
-    myBappId = prompt("Welcome to BAPP! Choose a unique username:");
-    while(!myBappId || myBappId.trim() === "") { myBappId = prompt("Username cannot be empty. Choose a username:"); }
-    myBappId = myBappId.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
-    localStorage.setItem('bapp_username', myBappId);
+}
+
+async function bappSignup() {
+  const email = document.getElementById('bapp-signup-email').value.trim().toLowerCase();
+  const password = document.getElementById('bapp-signup-password').value;
+  try {
+    bappAuthMessage('Creating your account...');
+    await bappAuthRequest('/api/auth/signup', { email, password });
+    bappPendingEmail = email;
+    localStorage.setItem('bapp_pending_email', email);
+    localStorage.setItem('bapp_auth_step', 'verify');
+    bappShowAuthForm('verify');
+    bappAuthMessage('We sent a 6-digit code to your email.', 'success');
+  } catch (error) { bappAuthMessage(error.message, 'error'); }
+}
+
+async function bappVerifyEmail() {
+  const code = document.getElementById('bapp-verify-code').value.trim();
+  try {
+    bappAuthMessage('Verifying your email...');
+    const session = await bappAuthRequest('/api/auth/verify-email', {
+      email: bappPendingEmail, code
+    });
+    localStorage.setItem('bapp_signup_access_token', session.accessToken);
+    localStorage.setItem('bapp_signup_refresh_token', session.refreshToken);
+    localStorage.setItem('bapp_auth_step', 'username');
+    bappShowAuthForm('username');
+    bappAuthMessage('Email verified. Choose your username.', 'success');
+  } catch (error) { bappAuthMessage(error.message, 'error'); }
+}
+
+async function bappSaveUsername() {
+  const username = document.getElementById('bapp-new-username').value.trim().toLowerCase();
+  try {
+    bappAuthMessage('Saving your username...');
+    const accessToken = localStorage.getItem('bapp_signup_access_token');
+    const refreshToken = localStorage.getItem('bapp_signup_refresh_token');
+    await bappAuthRequest('/api/auth/username', {
+      username,
+      profile: { name: username, bio: '', location: 'Unknown' }
+    }, accessToken);
+    bappFinishAuth(username, { accessToken, refreshToken });
+  } catch (error) { bappAuthMessage(error.message, 'error'); }
+}
+
+async function bappLogin() {
+  const identifier = document.getElementById('bapp-login-identity').value.trim();
+  const password = document.getElementById('bapp-login-password').value;
+  try {
+    bappAuthMessage('Signing you in...');
+    const session = await bappAuthRequest('/api/auth/login', { identifier, password });
+    bappFinishAuth(session.username, session);
+  } catch (error) { bappAuthMessage(error.message, 'error'); }
+}
+
+async function bappForgotPassword() {
+  const email = document.getElementById('bapp-forgot-email').value.trim().toLowerCase();
+  try {
+    bappAuthMessage('Sending recovery code...');
+    const result = await bappAuthRequest('/api/auth/forgot-password', { email });
+    bappPendingEmail = email;
+    localStorage.setItem('bapp_pending_email', email);
+    localStorage.setItem('bapp_auth_step', 'reset');
+    bappShowAuthForm('reset');
+    bappAuthMessage(result.message || 'If the account exists, a code has been sent.', 'success');
+  } catch (error) { bappAuthMessage(error.message, 'error'); }
+}
+
+async function bappResetPassword() {
+  const code = document.getElementById('bapp-reset-code').value.trim();
+  const password = document.getElementById('bapp-reset-password').value;
+  try {
+    bappAuthMessage('Updating your password...');
+    const result = await bappAuthRequest('/api/auth/reset-password', {
+      email: bappPendingEmail, code, password
+    });
+    localStorage.removeItem('bapp_pending_email');
+    localStorage.removeItem('bapp_auth_step');
+    bappPendingEmail = '';
+    bappShowAuthForm('login');
+    bappAuthMessage(result.message || 'Password updated. You can now log in.', 'success');
+  } catch (error) { bappAuthMessage(error.message, 'error'); }
+}
+
+const bappSavedAuthStep = localStorage.getItem('bapp_auth_step');
+if (!localStorage.getItem('bapp_username') &&
+    ['verify', 'username', 'reset'].includes(bappSavedAuthStep)) {
+  document.getElementById('bapp-auth-screen').classList.add('visible');
+  document.getElementById('main-view').style.display = 'none';
+  bappShowAuthForm(bappSavedAuthStep);
+  if (bappSavedAuthStep === 'verify') {
+    bappAuthMessage('Enter the 6-digit code sent to your email.');
+  } else if (bappSavedAuthStep === 'username') {
+    bappAuthMessage('Email verified. Choose your username.');
+  } else {
+    bappAuthMessage('Enter the recovery code sent to your email.');
   }
-  document.getElementById('my-id').innerText = "Your ID: @" + myBappId;
+}
+
+let myBappId = localStorage.getItem('bapp_username') || '';
+if (myBappId === 'null') myBappId = '';
 
   window.selectedBubbleColor = '#005c4b';
   let myProfile = JSON.parse(localStorage.getItem('bapp_profile')) || { name: myBappId, bio: '', phone: '', location: 'Unknown', autoLocation: false, bubbleColor: '#005c4b', avatar: 'https://ui-avatars.com/api/?name=' + myBappId.charAt(0) + '&background=random' };
@@ -3285,31 +3569,13 @@
 
   // 2. Connect to server when online
   socket.onopen = () => {
-    console.log("✅ Connected to server.");
-    socket.send(JSON.stringify({ type: 'register_user', username: myBappId, profile: myProfile, stealthMode: bappStealthMode }));
-    socket.send(JSON.stringify({ type: 'get_statuses' }));
-    
-    // FLUSH OFFLINE QUEUE
-    let queue = JSON.parse(localStorage.getItem('bapp_offline_queue')) || [];
-    if (queue.length > 0) {
-        console.log(`📤 Sending ${queue.length} queued messages...`);
-        queue.forEach(payload => {
-            socket.send(JSON.stringify(payload));
-        });
-        localStorage.removeItem('bapp_offline_queue');
-        
-        // Update statuses in local memory to 'sent'
-        queue.forEach(payload => {
-            let msgs = JSON.parse(localStorage.getItem('bapp_msgs_' + payload.to)) || [];
-            let m = msgs.find(msg => msg.msgId === payload.msgId);
-            if (m) m.status = 'sent';
-            localStorage.setItem('bapp_msgs_' + payload.to, JSON.stringify(msgs));
-        });
-        loadChatList();
-    }
-  };
-
-  socket.onclose = () => {
+      console.log("Reconnected to server.");
+      const token = localStorage.getItem('bapp_access_token');
+      if (token) {
+        socket.send(JSON.stringify({ type: 'authenticate', token }));
+      }
+    };
+    socket.onclose = () => {
     console.log("🔴 Disconnected from server. Trying to reconnect...");
     if (!reconnectTimer) {
         reconnectTimer = setTimeout(reconnectWebSocket, 3000);
@@ -3327,14 +3593,11 @@
     socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
     
     socket.onopen = () => {
-        console.log("✅ Reconnected successfully!");
-        let queue = JSON.parse(localStorage.getItem('bapp_offline_queue')) || [];
-        if (queue.length > 0) {
-            queue.forEach(payload => socket.send(JSON.stringify(payload)));
-            localStorage.removeItem('bapp_offline_queue');
-        }
-        socket.send(JSON.stringify({ type: 'register_user', username: myBappId, profile: myProfile, stealthMode: bappStealthMode }));
-        socket.send(JSON.stringify({ type: 'get_statuses' }));
+      console.log("Reconnected to server.");
+      const token = localStorage.getItem('bapp_access_token');
+      if (token) {
+        socket.send(JSON.stringify({ type: 'authenticate', token }));
+      }
     };
     
     socket.onclose = () => {
@@ -3361,7 +3624,8 @@
         if (typeof reconnectWebSocket === 'function') reconnectWebSocket();
       } else if (socket.readyState === WebSocket.OPEN) {
         // If it's still open, ping the server to get any offline messages
-        socket.send(JSON.stringify({ type: 'register_user', username: myBappId, profile: myProfile, stealthMode: bappStealthMode }));
+        const token = localStorage.getItem('bapp_access_token');
+        if (token) socket.send(JSON.stringify({ type: 'authenticate', token }));
       }
     }
   });
@@ -4588,6 +4852,33 @@ let pendingFileName = null;
   socket.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data);
+
+      if (data.type === 'auth_success') {
+        myBappId = data.username;
+        localStorage.setItem('bapp_username', myBappId);
+        myProfile = JSON.parse(localStorage.getItem('bapp_profile') || 'null') || {
+          name: myBappId, bio: '', phone: '', location: 'Unknown',
+          autoLocation: false, bubbleColor: '#005c4b',
+          avatar: 'https://ui-avatars.com/api/?name=' + encodeURIComponent(myBappId.charAt(0)) + '&background=random'
+        };
+        document.getElementById('my-id').innerText = 'Your ID: @' + myBappId;
+        document.getElementById('bapp-auth-screen').classList.remove('visible');
+        document.getElementById('main-view').style.display = '';
+        socket.send(JSON.stringify({ type: 'register_user', username: myBappId, profile: myProfile, stealthMode: bappStealthMode }));
+        socket.send(JSON.stringify({ type: 'get_statuses' }));
+        let queue = JSON.parse(localStorage.getItem('bapp_offline_queue') || '[]');
+        queue.forEach(payload => socket.send(JSON.stringify(payload)));
+        if (queue.length) localStorage.removeItem('bapp_offline_queue');
+        return;
+      }
+
+      if (data.type === 'auth_error') {
+        localStorage.removeItem('bapp_access_token');
+        localStorage.removeItem('bapp_refresh_token');
+        document.getElementById('bapp-auth-screen').classList.add('visible');
+        document.getElementById('main-view').style.display = 'none';
+        return;
+      }
       
       if (data.type === 'profile_data') {
         const username = String(data.username || '').toLowerCase();
@@ -7299,17 +7590,8 @@ function openStoryCaptionEditor(status) {
 </div>
 
 <script>
-  
-    });
-  }
-</script>
-
-<script>
-  
-    });
-  }
-
   // ==========================================
+  // FORCE OVERRIDE: Offline Queue SendMessage// ==========================================
   // FORCE OVERRIDE: Offline Queue SendMessage
   // ==========================================
   window.sendMessage = function() {
