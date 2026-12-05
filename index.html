@@ -2657,6 +2657,13 @@
 .bapp-auth-message{min-height:18px;text-align:center;color:#aebbb2;font-size:12px;margin-top:14px}
 .bapp-auth-message.error{color:#ff8585}
 .bapp-auth-message.success{color:#65ed91}
+
+.bapp-auth-back {
+  display:none;width:100%;text-align:left;margin:0 0 16px;
+  padding:9px 12px;border:1px solid rgba(255,255,255,.12);
+  border-radius:11px;background:rgba(255,255,255,.04);
+  color:#a9eabb;font-size:13px;font-weight:700;
+}
 .bapp-auth-hidden{display:none!important}
 @media(max-height:650px){.bapp-auth-card{padding:22px 20px}.bapp-auth-logo{width:46px;height:46px;margin-bottom:12px}}
 </style>
@@ -2796,6 +2803,8 @@
     <h1 class="bapp-auth-heading">Welcome to BAPP</h1>
     <p class="bapp-auth-subtitle">Chat • Connect • Share</p>
 
+
+    <button type="button" id="bapp-auth-back" class="bapp-auth-back" onclick="bappAuthGoBack()">← Back</button>
     <div class="bapp-auth-tabs" id="bapp-auth-tabs">
       <button type="button" class="active" onclick="bappShowAuthForm('login')">Login</button>
       <button type="button" onclick="bappShowAuthForm('signup')">Create account</button>
@@ -3377,12 +3386,32 @@ function bappShowAuthForm(name) {
     const el = document.getElementById('bapp-auth-' + id);
     if (el) el.classList.toggle('bapp-auth-hidden', id !== name);
   });
+  const back = document.getElementById('bapp-auth-back');
+  if (back) back.style.display = ['login','signup'].includes(name) ? 'none' : 'block';
   const tabs = document.getElementById('bapp-auth-tabs');
   if (tabs) tabs.style.display = ['login','signup'].includes(name) ? 'flex' : 'none';
   document.querySelectorAll('#bapp-auth-tabs button').forEach((button, index) => {
     button.classList.toggle('active', (index === 0 && name === 'login') || (index === 1 && name === 'signup'));
   });
   bappAuthMessage('');
+}
+
+
+function bappAuthGoBack() {
+  const current = ['login','signup','verify','username','forgot','reset']
+    .find(id => {
+      const el = document.getElementById('bapp-auth-' + id);
+      return el && !el.classList.contains('bapp-auth-hidden');
+    });
+
+  const previous = {
+    forgot: 'login',
+    reset: 'forgot',
+    verify: 'signup',
+    username: 'verify'
+  };
+
+  if (previous[current]) bappShowAuthForm(previous[current]);
 }
 
 async function bappAuthRequest(path, body, token) {
@@ -3440,7 +3469,15 @@ async function bappSignup() {
     localStorage.setItem('bapp_auth_step', 'verify');
     bappShowAuthForm('verify');
     bappAuthMessage('We sent a 6-digit code to your email.', 'success');
-  } catch (error) { bappAuthMessage(error.message, 'error'); }
+  } catch (error) {
+    if (error.message.includes('This email already exists')) {
+      document.getElementById('bapp-login-identity').value = email;
+      bappShowAuthForm('login');
+      bappAuthMessage('This email already exists. Please enter your password to log in.', 'error');
+    } else {
+      bappAuthMessage(error.message, 'error');
+    }
+  }
 }
 
 async function bappVerifyEmail() {
@@ -3478,6 +3515,17 @@ async function bappLogin() {
   try {
     bappAuthMessage('Signing you in...');
     const session = await bappAuthRequest('/api/auth/login', { identifier, password });
+
+    if (session.needsUsername) {
+      localStorage.removeItem('bapp_username');
+      localStorage.setItem('bapp_signup_access_token', session.accessToken);
+      localStorage.setItem('bapp_signup_refresh_token', session.refreshToken);
+      localStorage.setItem('bapp_auth_step', 'username');
+      bappShowAuthForm('username');
+      bappAuthMessage('Login successful. Choose your BAPP username.', 'success');
+      return;
+    }
+
     bappFinishAuth(session.username, session);
   } catch (error) { bappAuthMessage(error.message, 'error'); }
 }
@@ -3512,8 +3560,9 @@ async function bappResetPassword() {
 }
 
 const bappSavedAuthStep = localStorage.getItem('bapp_auth_step');
-if (!localStorage.getItem('bapp_username') &&
-    ['verify', 'username', 'reset'].includes(bappSavedAuthStep)) {
+if (bappSavedAuthStep === 'reset' ||
+    (!localStorage.getItem('bapp_username') &&
+    ['verify', 'username'].includes(bappSavedAuthStep))) {
   document.getElementById('bapp-auth-screen').classList.add('visible');
   document.getElementById('main-view').style.display = 'none';
   bappShowAuthForm(bappSavedAuthStep);
@@ -4873,10 +4922,52 @@ let pendingFileName = null;
       }
 
       if (data.type === 'auth_error') {
-        localStorage.removeItem('bapp_access_token');
-        localStorage.removeItem('bapp_refresh_token');
-        document.getElementById('bapp-auth-screen').classList.add('visible');
-        document.getElementById('main-view').style.display = 'none';
+        if (socket._bappRefreshAttempted) {
+          localStorage.removeItem('bapp_access_token');
+          localStorage.removeItem('bapp_refresh_token');
+          document.getElementById('bapp-auth-screen').classList.add('visible');
+          document.getElementById('main-view').style.display = 'none';
+          return;
+        }
+
+        socket._bappRefreshAttempted = true;
+        const refreshToken = localStorage.getItem('bapp_refresh_token');
+
+        if (!refreshToken) {
+          localStorage.removeItem('bapp_access_token');
+          document.getElementById('bapp-auth-screen').classList.add('visible');
+          document.getElementById('main-view').style.display = 'none';
+          return;
+        }
+
+        fetch('/api/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken })
+        })
+        .then(async response => {
+          const session = await response.json();
+          if (!response.ok || !session.accessToken || !session.refreshToken) {
+            throw new Error(session.error || 'Session could not be restored.');
+          }
+
+          localStorage.setItem('bapp_access_token', session.accessToken);
+          localStorage.setItem('bapp_refresh_token', session.refreshToken);
+
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({
+              type: 'authenticate',
+              token: session.accessToken
+            }));
+          }
+        })
+        .catch(error => {
+          console.error('Automatic session restore failed:', error.message);
+          localStorage.removeItem('bapp_access_token');
+          localStorage.removeItem('bapp_refresh_token');
+          document.getElementById('bapp-auth-screen').classList.add('visible');
+          document.getElementById('main-view').style.display = 'none';
+        });
         return;
       }
       

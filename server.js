@@ -75,9 +75,18 @@ app.post('/api/auth/signup', async (req, res) => {
         if (password.length < 8)
             return res.status(400).json({ error: 'Password must be at least 8 characters.' });
 
-        const { error } = await authClient.auth.signUp({ email, password });
+        const { data, error } = await authClient.auth.signUp({ email, password });
+        console.log('[SIGNUP DEBUG]', {
+            hasUser: !!data?.user,
+            identitiesCount: data?.user?.identities?.length ?? null,
+            identitiesEmpty: Array.isArray(data?.user?.identities) && data.user.identities.length === 0,
+            hasError: !!error
+        });
 
         if (error) return res.status(400).json({ error: error.message });
+        if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+            return res.status(409).json({ error: 'This email already exists. Please log in.' });
+        }
 
         res.json({ ok: true, needsEmailVerification: true });
     } catch (error) {
@@ -222,8 +231,14 @@ app.post('/api/auth/login', async (req, res) => {
             password
         });
 
-        if (error || !data.session)
+        if (error || !data.session) {
+            console.error('[LOGIN AUTH ERROR]', {
+                message: error?.message,
+                status: error?.status,
+                code: error?.code
+            });
             return res.status(401).json({ error: 'Invalid login details, or email not verified.' });
+        }
 
         const { data: mapping, error: mapError } = await supabase
             .from('bapp_usernames')
@@ -231,8 +246,17 @@ app.post('/api/auth/login', async (req, res) => {
             .eq('user_id', data.user.id)
             .maybeSingle();
 
-        if (mapError || !mapping)
-            return res.status(403).json({ error: 'This account has no BAPP username yet.' });
+        if (mapError)
+            return res.status(500).json({ error: 'Could not load your BAPP username.' });
+
+        if (!mapping) {
+            return res.json({
+                ok: true,
+                needsUsername: true,
+                accessToken: data.session.access_token,
+                refreshToken: data.session.refresh_token
+            });
+        }
 
         res.json({
             ok: true,
@@ -246,6 +270,33 @@ app.post('/api/auth/login', async (req, res) => {
     }
 });
 
+
+app.post('/api/auth/refresh', async (req, res) => {
+    try {
+        if (!authClient)
+            return res.status(503).json({ error: 'Authentication is not configured.' });
+
+        const refreshToken = String(req.body.refreshToken || '');
+        if (!refreshToken)
+            return res.status(400).json({ error: 'Refresh token is missing.' });
+
+        const { data, error } = await authClient.auth.refreshSession({
+            refresh_token: refreshToken
+        });
+
+        if (error || !data.session)
+            return res.status(401).json({ error: 'Session expired. Please log in again.' });
+
+        res.json({
+            ok: true,
+            accessToken: data.session.access_token,
+            refreshToken: data.session.refresh_token
+        });
+    } catch (error) {
+        console.error('Session refresh error:', error.message);
+        res.status(500).json({ error: 'Could not restore session.' });
+    }
+});
 
 app.post('/api/auth/forgot-password', async (req, res) => {
     try {
@@ -292,10 +343,17 @@ app.post('/api/auth/reset-password', async (req, res) => {
             process.env.SUPABASE_URL,
             process.env.SUPABASE_ANON_KEY,
             {
-                global: { headers: { Authorization: 'Bearer ' + data.session.access_token } },
                 auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
             }
         );
+
+        const { error: sessionError } = await userClient.auth.setSession({
+            access_token: data.session.access_token,
+            refresh_token: data.session.refresh_token
+        });
+
+        if (sessionError)
+            return res.status(400).json({ error: 'Could not establish recovery session.' });
 
         const { error: updateError } = await userClient.auth.updateUser({ password });
 
