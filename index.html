@@ -3427,6 +3427,34 @@ async function bappAuthRequest(path, body, token) {
   return result;
 }
 
+function bappLoadOwnProfile(username) {
+  let profiles = {};
+  try {
+    profiles = JSON.parse(localStorage.getItem('bapp_profiles') || '{}') || {};
+  } catch (e) {}
+
+  let saved = profiles[username] || null;
+
+  if (!saved && localStorage.getItem('bapp_profile_owner') === username) {
+    try {
+      saved = JSON.parse(localStorage.getItem('bapp_profile') || 'null');
+    } catch (e) {}
+  }
+
+  myProfile = saved && typeof saved === 'object' ? { ...saved } : {
+    name: username, bio: '', phone: '', location: 'Unknown',
+    autoLocation: false, bubbleColor: '#005c4b',
+    avatar: 'https://ui-avatars.com/api/?name=' + encodeURIComponent(username.charAt(0)) + '&background=random'
+  };
+
+  myProfile.name = myProfile.name || username;
+  localStorage.setItem('bapp_profile', JSON.stringify(myProfile));
+  localStorage.setItem('bapp_profile_owner', username);
+  profiles[username] = myProfile;
+  localStorage.setItem('bapp_profiles', JSON.stringify(profiles));
+  return myProfile;
+}
+
 function bappFinishAuth(username, session) {
   localStorage.removeItem('bapp_pending_email');
   localStorage.removeItem('bapp_auth_step');
@@ -3438,13 +3466,7 @@ function bappFinishAuth(username, session) {
   if (session.refreshToken) localStorage.setItem('bapp_refresh_token', session.refreshToken);
 
   myBappId = username;
-  myProfile = JSON.parse(localStorage.getItem('bapp_profile') || 'null') || {
-    name: username, bio: '', phone: '', location: 'Unknown',
-    autoLocation: false, bubbleColor: '#005c4b',
-    avatar: 'https://ui-avatars.com/api/?name=' + encodeURIComponent(username.charAt(0)) + '&background=random'
-  };
-  myProfile.name = myProfile.name || username;
-  localStorage.setItem('bapp_profile', JSON.stringify(myProfile));
+  bappLoadOwnProfile(username);
 
   document.getElementById('my-id').innerText = 'Your ID: @' + username;
   document.getElementById('bapp-auth-screen').classList.add('visible');
@@ -4660,6 +4682,7 @@ let pendingFileName = null;
     localStorage.setItem('bapp_panic_mode', window.enablePanicMode);
     localStorage.setItem('bapp_shake_undo', window.enableShakeToUndo);
     myProfile.bubbleColor = window.selectedBubbleColor || '#005c4b';
+    localStorage.setItem('bapp_profile_owner', myBappId);
     try { localStorage.setItem('bapp_profile', JSON.stringify(myProfile)); } 
     catch(e) { alert("Storage is full!"); return; }
     let profiles = JSON.parse(localStorage.getItem('bapp_profiles')) || {};
@@ -4905,11 +4928,7 @@ let pendingFileName = null;
       if (data.type === 'auth_success') {
         myBappId = data.username;
         localStorage.setItem('bapp_username', myBappId);
-        myProfile = JSON.parse(localStorage.getItem('bapp_profile') || 'null') || {
-          name: myBappId, bio: '', phone: '', location: 'Unknown',
-          autoLocation: false, bubbleColor: '#005c4b',
-          avatar: 'https://ui-avatars.com/api/?name=' + encodeURIComponent(myBappId.charAt(0)) + '&background=random'
-        };
+        bappLoadOwnProfile(myBappId);
         document.getElementById('my-id').innerText = 'Your ID: @' + myBappId;
         document.getElementById('bapp-auth-screen').classList.remove('visible');
         document.getElementById('main-view').style.display = '';
@@ -8008,8 +8027,9 @@ function openStoryCaptionEditor(status) {
   }
 
   function closeChatMenu() {
-    document.getElementById('chat-options-menu').style.display = 'none';
-  }, 300); // Wait for animation to finish
+    setTimeout(() => {
+      document.getElementById('chat-options-menu').style.display = 'none';
+    }, 300); // Wait for animation to finish
   }
 
   function clearCurrentChat() {
